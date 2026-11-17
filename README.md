@@ -17,7 +17,18 @@
 빠진 것: `host/ref`, `host/f2sim`, `pi/`, `results/`, 명세(`docs/firmware_spec.md`), `CLAUDE.md`. 문서와 주석이 "명세 §…", "CLAUDE.md"를 가리키는 곳은 원본 저장소를 본다.
 원본과 다른 파일은 `pytest.ini`, `requirements.txt`(pi 관련 줄 제거)와 이 파일뿐이다.
 
-## 준비
+## 빌드 없이 시험하기 (UF2 받기)
+
+펌웨어를 직접 빌드하지 않아도 된다. 빌드된 `cane_fw.uf2`가 이 저장소의 Releases에 있다. 이 경우 필요한 것은 Python 3.11뿐이다.
+
+1. **UF2 받기.** GitHub 저장소 오른쪽 "Releases"에서 `cane_fw.uf2`를 내려받는다. 저장 위치는 어디든 된다(저장소 폴더에 넣는 파일이 아니다).
+2. **Pico에 올리기.** Pico의 BOOTSEL 버튼을 누른 채 USB를 꽂는다. PC에 `RP2350` 드라이브가 뜨면 `cane_fw.uf2`를 그 드라이브에 끌어다 놓는다. 드라이브가 저절로 사라지고 Pico가 다시 켜진다.
+3. **포트 확인.** 장치 관리자의 "포트(COM & LPT)"에 새 COM 포트가 생긴다. 그 번호를 아래 `--port`에 쓴다.
+4. **Python 준비.** 저장소 폴더에서 `python -m venv .venv` 다음 `.venv\Scripts\python -m pip install -r requirements.txt`.
+5. **기록과 분석.** 아래 "시험 순서"의 명령을 `.venv\Scripts\python`으로 돌린다. 센서는 `docs/s1_bringup.md` 순서대로 하나씩 붙인다.
+6. **결과 보내기.** `data/` 폴더를 통째로 압축해 보낸다(`S1_*.bin`과 `manifest.json`). 이 폴더는 git에 올라가지 않는다. `docs/s1_bringup.md` 표에서 정상 값과 달랐던 항목도 함께 적어 보낸다.
+
+## 준비 (직접 빌드할 때)
 
 - Python 3.11: `python -m venv .venv && .venv/Scripts/python -m pip install -r requirements.txt`
 - 펌웨어: pico-sdk ≥ 2.0, arm-none-eabi-gcc, CMake, Ninja. 환경변수 `PICO_SDK_PATH`, `PICO_TOOLCHAIN_PATH`

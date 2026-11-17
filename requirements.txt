@@ -1,0 +1,7 @@
+# 호스트·도구(Python 3.11). .venv를 다시 만들 때: python -m venv .venv && .venv/Scripts/python -m pip install -r requirements.txt
+# 2026-11-16의 .venv에서 옮긴 버전이다(pip freeze). 올릴 때는 pytest와 ctest를 다시 돌린다.
+numpy==2.4.6
+scipy==1.17.1
+PyYAML==6.0.3
+pyserial==3.5
+pytest==9.2.0

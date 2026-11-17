@@ -1,0 +1,1 @@
+x = P.IMU_FS_GYRO

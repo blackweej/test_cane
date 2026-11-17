@@ -1,0 +1,80 @@
+# F2 측정(노징 검출·스테레오 대응) 조정값 — Pi 측정 서비스와 시뮬레이션의 단일 출처
+#
+# 원본: "스마트 지팡이 — 최종 설계 문서 v3" §5.2.3, §11.3 (2026-10-31),
+#       "F2 측정 — 노징 검출·스테레오 대응 설계 v0.1" (10-31).
+# 규칙 (v3 §6.3, 불변 조건 I16):
+#   - Pi 서비스(pi/f2meas/)는 시작할 때 이 파일을 읽는다. 코드에는 조정값 숫자를 두지 않는다.
+#   - 아래 keys의 키가 하나라도 없거나 v가 null이면 서비스는 시작하지 않고 Pico에 측정 비가용을 알린다
+#     (READY를 보내지 않음 → pi_power FAULT → FAULT 0x05). 값을 지어내 채우지 않는다.
+#   - 시뮬레이션(nosing_sim.py, run_sim.py)도 같은 파일을 읽는다.
+#   - 값을 바꾸면 meta.params_version을 1 올린다. RESULT v3에 이 버전이 실려 Pico 로그만으로 어느 값으로 잰 결과인지 안다.
+#   - Pico 판정 문턱(F2.UNIF_SEVERE 등)은 여기가 아니라 params/registry.yaml에 있다. 이 파일은 Pi 계산만.
+# 상태: design(설계 가정), sim(시뮬레이션으로 고름), proposed(제안), measured(실측), verify(데이터시트·실측 확인 필요)
+
+meta:
+  params_version: 5   # 2 = NOS.OVERLAP 시작값 0.3 (2026-11-03). 3 = NOS.MEAS_RANGE, meta.unit_si 추가. 4 = v0.1 §3.4 키(NOS.PEAK_GAP, NOS.PROFILE.sigma, NOS.TUKEY_C, NOS.MAD_SCALE, NOS.IRLS_MAX). 5 = nosing_sim.py의 표면 상수(NOS.LIP, NOS.TAIL, NOS.VIS_TOL) (2026-11-05)
+  source_doc: "최종 설계 문서 v3 §11.3"
+  status_codes: [design, sim, proposed, measured, verify]
+  unit_si: {mm: 0.001}   # 로더가 SI로 바꿀 때 쓰는 배율. Pi 코드에 숫자를 두지 않기 위해 여기에 둔다(I16). deg는 math.radians
+
+keys:
+  # ── 카메라 기하 (v3 §2.4, §3.5, §5.2.6) ──
+  CAM.H_U:       {v: 1.17, unit: m, status: design, how: "도면, 보정", note: "지팡이를 세웠을 때 팁에서 위 카메라 광학 중심까지"}
+  CAM.H_L:       {v: 0.77, unit: m, status: design, how: "도면, 보정"}
+  CAM.BASELINE:  {v: 0.40, unit: m, status: design, derived: "CAM.H_U - CAM.H_L"}
+  CAM.TILT_U:    {v: 45, unit: deg, status: design, how: N2}
+  CAM.TILT_L:    {v: 30, unit: deg, status: proposed, how: "N2 (D 0.7–1.0 m에서 상승 공통 노징 ≥ 3)", note: "v2는 45°. 30°면 D 1.0 m 상승 공통 노징 1 → 3개(v3 §5.2.6)"}
+  CAM.VFOV:      {v: 48.8, unit: deg, status: verify, how: "IMX219 Camera Module 2 화각"}
+  CAM.F_PX:      {v: 2714, unit: px, status: verify, how: "내부 보정", note: "전체 해상도. 3.04 mm / 1.12 µm. 2×2 비닝에서는 절반. v2의 2720은 화각 역산값"}
+  CAM.D_TARGET:  {v: 1.0, unit: m, status: design, note: "세운 위치에서 첫 노징까지 수평거리 목표"}
+
+  # ── 영상 단계 (v3 §5.2.3 나) ──
+  NOS.BINNING:        {v: 2, unit: factor, status: design, note: "에지 검출은 2×2 비닝(1640×1232), 정밀화는 전체 해상도"}
+  NOS.EDGE_SIGMA:     {v: 1.0, unit: px, status: design, note: "가우시안 σ (비닝 영상)"}
+  NOS.EDGE_PCT:       {v: 85, unit: percentile, status: design, how: N1, note: "기울기 크기 상위 백분위만 에지로"}
+  NOS.PSI_RANGE:      {v: 35, unit: deg, status: design, how: N1, note: "계단 요 ψ 탐색 ±범위. 밖이면 OFF_AXIS(정면으로 서 주세요)"}
+  NOS.PSI_STEP:       {v: 0.5, unit: deg, status: design, note: "v3 §5.2.8 'ψ 141단계' = ±35°를 0.5°로"}
+  NOS.BETA_BIN:       {v: 0.02, unit: deg, status: design, how: N1}
+  NOS.VOTE_ANGLE_TOL: {v: 10, unit: deg, status: design, note: "픽셀 기울기가 그 평면의 영상 선 방향과 이만큼 넘게 어긋나면 투표하지 않음"}
+  NOS.MIN_LEN:        {v: 0.15, unit: ratio, status: design, how: N1, note: "선 후보의 지지 픽셀 길이 하한(영상 폭 비율)"}
+  NOS.GAP:            {v: 40, unit: px, status: design, how: N1, note: "v3 §11.3 표의 값. 쓰임(선 위 끊김 허용으로 추정)은 v0.1 원문 대조"}
+  NOS.PROFILE:        {v: {step: 4, half: 8, sigma: 1.2}, unit: px, status: design, note: "정밀화: 4 px마다 법선 ±8 px 프로파일(전체 해상도), 가우시안 미분 σ 1.2 px(v0.1 §3.4)"}
+  NOS.PEAK_GAP:       {v: 2, unit: bins, status: design, how: N1, note: "ψ* 히스토그램 봉우리 최소 간격(v0.1 §3.4)"}
+  NOS.TUKEY_C:        {v: 4.685, unit: scale, status: design, how: N1, note: "Tukey 가중 상수. 정규분포에서 효율 95 % 관례값(2026-11-05 사용자 결정)"}
+  NOS.MAD_SCALE:      {v: 1.4826, unit: none, status: design, note: "중앙 절대 편차 → 표준편차 배율(정규분포). 명세·v0.1에 없어 [제안]"}
+  NOS.IRLS_MAX:       {v: 10, unit: iterations, status: proposed, note: "Tukey 재가중 반복 상한. 명세·v0.1에 없어 [제안]"}
+  NOS.VP_TOL:         {v: 0.5, unit: deg, status: design, how: N1, note: "제약 없는 직선 방향이 소실점에서 이만큼 넘게 벗어나면 버림"}
+
+  # ── 짝·제약·앵커 (v3 §5.2.3 다 1–3) ──
+  NOS.GATE_X:      {v: {min: 0.3, max: 4.0}, unit: m, status: design, note: "보고 범위보다 일부러 넓게(진짜 짝이 밖이면 틀린 짝이 자리를 차지)"}
+  NOS.GATE_Z:      {v: {min: -2.5, max: 1.5}, unit: m, status: design}
+  NOS.OVERLAP:     {v: 0.3, unit: ratio, status: design, how: N1, note: "두 선 구간 중 짧은 쪽 길이에 대한 겹친 비율(그 깊이에서). v3·v0.1 본문에 값이 없고 nosing_sim.py는 단면(2D)이라 좌우 범위가 없어 줄 수 없다(v3 §5.2.7). 0.3(2026-11-03 시작값, 2026-11-05 사용자 확정. 옛 v1 파일의 0.5는 쓰지 않는다): GATE_X처럼 일부러 느슨하게 둔다. 진짜 짝이 밀려나면 틀린 짝이 자리를 차지하고, 판별은 설명 점수가 한다"}
+  NOS.DZ:          {v: {min: 0.05, max: 0.30}, unit: m, status: design, how: "N1, N2, 건축 기준", note: "이웃 노징 높이 차 s·(z_{k+1} − z_k)"}
+  NOS.DX:          {v: {min: 0.12, max: 0.47}, unit: m, status: design, how: "N1, N2, 건축 기준"}
+  NOS.ANCHOR_UP:   {v: {min: 50, max: 300}, unit: mm, status: design, note: "상승: z_0 − z_floor"}
+  NOS.ANCHOR_DOWN: {v: 30, unit: mm, status: design, note: "하강: |z_0 − z_floor| (층계참 모서리)"}
+  NOS.FLOOR_AGREE: {v: 30, unit: mm, status: design, note: "스테레오 바닥 선이 m_B 예측의 ± 이 안이면 그 값을 바닥으로"}
+  NOS.OVERHANG:    {v: 25, unit: mm, status: design, note: "가설 표면 S(H)의 노징 돌출"}
+  NOS.LIP:         {v: 4, unit: mm, status: sim, how: N1, note: "가설 표면의 노징 턱 높이. nosing_sim.py surface()의 값"}
+  NOS.TAIL:        {v: 0.6, unit: m, status: sim, how: N1, note: "마지막 노징 뒤 표면 길이(상승 디딤판, 하강 낙차). nosing_sim.py surface()의 값"}
+  NOS.VIS_TOL:     {v: 6, unit: mm, status: sim, how: N1, note: "다른 카메라에서 같은 점이 보이는지(가림) 판단 거리. nosing_sim.py explain()의 값"}
+
+  # ── 설명 점수·탐색·가드 (v3 §5.2.3 다 4, 6, 7) ──
+  NOS.TOL_K:      {v: 4, unit: sigma_beta, status: sim, how: "N1·N2 틀림률"}
+  NOS.SCOPE:      {v: 0.10, unit: m, status: sim, how: "N1·N2 틀림률", note: "채점 범위를 가설 끝 위치가 아니라 각도로 정할 때의 여유"}
+  NOS.BEAM:       {v: 24, unit: hypotheses, status: sim}
+  NOS.MARGIN_MIN: {v: 2, unit: score, status: sim, how: "N1·N2 틀림 > 1 %면 상향"}
+  NOS.AMBIG_DH:   {v: 10, unit: mm, status: design, note: "경쟁 해 = 최고 가설과 노징 높이가 하나라도 이만큼 넘게 다른 가설 중 최고"}
+
+  # ── 광도 항 (v3 §5.2.3 다 5). 하강·논슬립 계단은 실험에서 제외(10-31), 시작값을 검증 없이 쓴다 ──
+  NOS.W_PHOTO:       {v: 0.8, unit: none, status: design, how: "N1에서 0.25–2 훑기(실험 제외로 미검증)", note: "상한 1(선 하나의 밝기가 선 하나의 기하 판단을 뒤집지 못하게), 하한 0.8(5단 × NCC 차 0.5 가정으로 문턱 2를 넘기려면)"}
+  NOS.NCC_PERP_FRAC: {v: 0.8, unit: ratio, status: design, note: "창 수직 반폭 = 이웃 선까지 거리 × 이 값"}
+  NOS.NCC_PERP_MIN:  {v: 8, unit: px, status: design}
+  NOS.NCC_PERP_MAX:  {v: 24, unit: px, status: design}
+  NOS.NCC_TRIM:      {v: 0.10, unit: ratio, status: design, note: "양끝 이 비율은 벽·기둥 때문에 뺀다"}
+  NOS.TEX_MIN:       {v: 4, unit: DN, status: design, note: "창 밝기 표준편차가 이보다 작으면 g = 0"}
+
+  # ── 출력 (v3 §5.2.4) ──
+  NOS.XREP:    {v: 2.2, unit: m, status: sim, how: N2, note: "x ≤ 이 값인 노징만 보고. 많아야 8단(registry F2.STEPS_MAX)"}
+  NOS.SIG_MAX: {v: 2.0, unit: mm, status: design, how: N2, note: "σ_h가 이보다 크면 FAR 플래그"}
+  NOS.MEAS_RANGE: {v: {min: 0.44, max: 1.27}, unit: m, status: design, how: N2, note: "노징 2개 미만일 때 FEW_BACK·FEW_FWD를 고르는 측정 거리 범위. 명세 §11 라"}

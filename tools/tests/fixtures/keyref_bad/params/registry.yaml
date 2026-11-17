@@ -1,0 +1,2 @@
+keys:
+  IMU.FS_G: {v: 2000, unit: dps}

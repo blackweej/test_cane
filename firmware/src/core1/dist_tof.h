@@ -1,0 +1,20 @@
+/* dist_tof (명세 §5.6) — VL53L8CX 8×8, 거리·sigma·상태 원시 수집. S1은 TOF 레코드(반 프레임 둘)만 남긴다.
+ * 존 유효 판정(TOF.VALID_STATUS, TOF.SIGMA_MAX)과 광선 변환은 S3. */
+#ifndef CANE_CORE1_DIST_TOF_H
+#define CANE_CORE1_DIST_TOF_H
+
+#include <stdint.h>
+
+typedef struct {
+    uint32_t frames, int_frames, poll_frames, read_errors, init_status, noframe_events;
+    uint32_t read_us_max;
+    uint32_t int_dup;   /* 새 프레임 없이 온 INT 엣지(읽지 않고 버림) */
+} dist_tof_stats_t;
+
+/* I²C 초기화, ULD init(펌웨어 적재, 수백 ms), 8×8·모드·주기·적분 시간, 연속 측정 시작. 반환 1 = 성공 */
+int dist_tof_init(void);
+/* INT가 왔거나 FLT.TOF_NOFRAME 주기 동안 프레임이 없으면, 새 프레임인지 확인한 뒤 읽는다 */
+void dist_tof_poll(uint64_t now_us);
+void dist_tof_get_stats(dist_tof_stats_t *out);
+
+#endif

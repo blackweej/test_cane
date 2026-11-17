@@ -1,0 +1,70 @@
+; 두 초음파 순차 발사 (명세 §5.6, I13, CLAUDE.md 규칙 17).
+;
+; PIO0에 상태기계 셋:
+;   SM0 us_seq_seq  순차기. 두 트리거 핀을 소유한다: SET 핀 GP10(아래 SEN0388 트리거·에코 공용)·GP11(DEN), OUT 핀 GP28(위 HC-SR04P 트리거).
+;   SM1 us_seq_meas 아래 듣기. JMP 핀 GP10. 핀에 쓰지 않는다.
+;   SM2 us_seq_meas 위 듣기.   JMP 핀 GP9.  핀에 쓰지 않는다.
+; 한 바퀴: 아래 트리거 → 아래 듣기 끝 → 잔향 대기 → 위 트리거 → 위 듣기 끝. 듣는 구간이 겹치지 않는 것을 이 순서가 강제한다.
+; 바퀴 시작은 CPU가 정한다(US.FRAME마다 고정, 에코가 일찍 와도 당기지 않음).
+;
+; DEN(GP11): 트리거와 같은 명령에서 오르고, 아래 듣기와 잔향 대기가 끝난 뒤 side-set으로 내린다. 폭은 듣는 시간 + US.GUARD라 표본 주기보다 길다
+;            (10 µs 펄스는 칩이 표본 갱신 때 레벨을 읽으면 놓친다, AN5398 §4.8). 시계 대응은 오름 시각만 쓴다.
+; 틱: 한 틱 = US_SEQ_LOOP_CYCLES PIO 사이클 = US.PIO_TICK. 분주비는 us_seq.c가 clk_sys에서 계산한다.
+; 계수 약속 (algo/us_decode.h): 측정 SM은 x = N(대기 틱)에서 틱마다 1씩 줄이며, 핀이 오른 순간·내린 순간의 x를 민다.
+;   시간 초과면 0xFFFFFFFF. 순차기의 jmp x-- 고리는 x + 1번 돌아 트리거·잔향 대기가 한 틱 길다(≤ 1 µs, 무시).
+; 명령 수: 순차기 19 + 측정 13 = 32 (PIO 명령 메모리 32칸을 다 쓴다).
+;
+; IRQ 깃발: 순차기가 1(SM1 시작)·2(SM2 시작)를 세우고, 측정 SM이 "wait 1 irq 0 rel"로 받는다(rel: SM 번호를 더함).
+;           측정 SM이 끝나면 "irq set 4 rel"로 5(SM1)·6(SM2)를 세우고 순차기가 기다린다.
+;           (rel 규칙: 하위 두 비트에 SM 번호를 mod 4로 더함. RP2350 데이터시트 §11.4.11 IRQ, IdxMode 10 (REL))
+
+.define PUBLIC US_SEQ_LOOP_CYCLES 5
+
+.program us_seq_seq
+.side_set 1 opt                 ; GP11 DEN. 명령 수를 늘리지 않고 내리기 위해 쓴다(32칸이 꽉 찼다)
+.wrap_target
+    pull block                  ; 트리거 틱
+    mov y, osr
+    pull block                  ; 잔향 대기 틱(OSR에 남김). CPU가 이 낱말을 넣은 시각 = 바퀴 시작 t0
+    mov x, y
+    set pins, 3                 ; GP10·GP11 출력값 1 (GP10은 아직 입력)
+    set pindirs, 3              ; GP10 출력 → 아래 트리거와 DEN 펄스 시작(같은 명령)
+t1:
+    jmp x-- t1 [US_SEQ_LOOP_CYCLES - 1]
+    set pins, 2                 ; 트리거만 내림, DEN은 유지
+    set pindirs, 2              ; GP10 입력(에코), GP11 출력 유지
+    irq set 1                   ; SM1 듣기 시작
+    wait 1 irq 5                ; SM1 끝
+    mov x, osr
+g1:
+    jmp x-- g1 [US_SEQ_LOOP_CYCLES - 1]
+    mov x, y side 0             ; DEN 내림
+    mov pins, !null             ; GP28 올림 → 위 트리거
+t2:
+    jmp x-- t2 [US_SEQ_LOOP_CYCLES - 1]
+    mov pins, null
+    irq set 2                   ; SM2 듣기 시작
+    wait 1 irq 6                ; SM2 끝 → 다음 바퀴의 pull에서 선다
+.wrap
+
+.program us_seq_meas
+.wrap_target
+    pull block                  ; 대기 틱 N (바퀴마다 CPU가 넣음)
+    wait 1 irq 0 rel            ; 시작 신호
+    mov x, osr
+r:
+    jmp pin h                   ; 1 사이클
+    jmp x-- r [US_SEQ_LOOP_CYCLES - 2]   ; 합쳐 한 틱
+h:
+    mov isr, x                  ; 상승 시 x (초과면 0xFFFFFFFF)
+    push noblock
+f:
+    jmp pin k
+    jmp e
+k:
+    jmp x-- f [US_SEQ_LOOP_CYCLES - 2]   ; 높은 동안 한 틱
+e:
+    mov isr, x                  ; 하강 시 x (초과면 0xFFFFFFFF)
+    push noblock
+    irq set 4 rel               ; 끝 신호
+.wrap

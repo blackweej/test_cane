@@ -1,0 +1,308 @@
+{
+  "_about": "펌웨어(C), 호스트(Python), Android 앱(Kotlin)이 모두 같은 바이트를 내고 읽는지 확인하는 기준 벡터. 리틀 엔디언. 바이트 배치는 docs/firmware_spec.md §9. 이 파일을 바꾸면 세 저장소의 테스트를 모두 다시 돌린다. 버전 2 (최종 설계 문서 v3, 10-31): BLE f3_result v3, 사건 0x01 채널 비트, F2 측정 상태 실패 사유 추가, FAULT 0x0C·0x0D, UART CAPTURE_REQ v3·POSES·RESULT v3. _superseded 아래 항목은 옛 배치이며 어떤 구현도 내지 않는다(회귀 확인용으로만 남김).",
+  "_version": 2,
+  "crc16": {
+    "algorithm": "CRC-16/CCITT-FALSE: poly 0x1021, init 0xFFFF, refin false, refout false, xorout 0x0000. 프레임에는 리틀 엔디언 2바이트로 싣는다",
+    "check_input_ascii": "123456789",
+    "check_value": "0x29B1"
+  },
+  "ble": {
+    "nav_input_nav": {
+      "fields": {
+        "theta_target_deg": 157.8,
+        "remaining_m": 640,
+        "nav_state": 1,
+        "chi_deg": 151.2,
+        "speed_mps": 1.21,
+        "sigma_chi_deg": 9,
+        "accuracy_m": 4,
+        "seq": 183
+      },
+      "hex": "2A 06 80 02 01 E8 05 79 00 09 04 B7",
+      "source": "앱 design.md §6.2 예시와 같음"
+    },
+    "nav_input_heartbeat": {
+      "fields": {
+        "theta_target_deg": null,
+        "remaining_m": null,
+        "nav_state": 2,
+        "chi_deg": null,
+        "speed_mps": null,
+        "sigma_chi_deg": null,
+        "accuracy_m": null,
+        "seq": 44
+      },
+      "hex": "FF FF FF FF 02 FF FF FF FF FF FF 2C",
+      "note": "고정 없음 2 s 뒤 1 Hz 심장박동. 펌웨어는 이 패킷으로 '폰 살아 있음, GPS 없음'을 안다"
+    },
+    "nav_status": {
+      "fields": {
+        "cane_heading_deg": 87.5,
+        "offset_valid": 1,
+        "f3_state": 1,
+        "last_nav_input_seq": 183
+      },
+      "hex": "6B 03 01 01 B7",
+      "note": "f3_state: 0 IDLE, 1 NAV, 2 DEG, 3 ARR, 4 LOST. 바이트 4(순번 반향)는 [제안]"
+    },
+    "event_f1_on": {
+      "fields": {
+        "code": "0x01",
+        "len": 3,
+        "pico_ms": 123456,
+        "distance_mm": 1500,
+        "channel_bits": "0x02 (bit0 아래 초음파, bit1 위 초음파, bit2 ToF)"
+      },
+      "hex": "01 03 40 E2 01 00 DC 05 02",
+      "note": "[합의] v2 §8.2: 채널 비트는 V7에서 어느 채널이 잡았는지 앱 기록만으로 세기 위함. 음성으로 읽지 않는다. 앱은 len 2(옛 펌웨어)도 받아야 한다"
+    },
+    "event_f2_status_ambiguous": {
+      "fields": {
+        "code": "0x13",
+        "len": 1,
+        "pico_ms": 200000,
+        "stage": "0x87 AMBIGUOUS"
+      },
+      "hex": "13 01 40 0D 03 00 87",
+      "note": "[합의] 앱은 '계단 인식 불확실'을 P1로 읽는다. 실패 사유 표는 spec §9.4"
+    },
+    "event_fault_usu": {
+      "fields": {
+        "code": "0x20",
+        "len": 1,
+        "pico_ms": 300000,
+        "fault": "0x0C 위 초음파 무효"
+      },
+      "hex": "20 01 E0 93 04 00 0C",
+      "note": "[합의] 앱은 '머리 높이 감지 불가'를 P0로 읽는다"
+    },
+    "f3_result_v3": {
+      "fields": {
+        "req_id": 3,
+        "status": "0 OK",
+        "direction": -1,
+        "uniformity": "1 심함",
+        "level": 0,
+        "n": 6,
+        "calib_id": 3
+      },
+      "hex": "03 00 FF 01 00 06 03",
+      "note": "[합의] spec §9.3. 7 B 고정. 단 수 n은 로그용(앱은 읽지 않음). 단차 값은 BLE로 보내지 않는다(UART RESULT와 Pico 로그에만)"
+    },
+    "f3_result_v3_no_ref": {
+      "fields": {
+        "req_id": 4,
+        "status": "0 OK",
+        "direction": 1,
+        "uniformity": "2 판정 불가",
+        "level": "−128 (0x80) 비교 없음: 활성 기준 없음",
+        "n": 2,
+        "calib_id": 3
+      },
+      "hex": "04 00 01 02 80 02 03",
+      "note": "n = 2이고 F2.UNIF_RULE_N2가 false이거나 두 단 중 하나가 플래그로 빠진 경우의 예"
+    }
+  },
+  "uart": {
+    "ping": {
+      "fields": {
+        "type": "0x01",
+        "seq": 7
+      },
+      "hex": "A5 5A 01 07 00 00 E4 77"
+    },
+    "ack": {
+      "fields": {
+        "type": "0x7F",
+        "seq": 7
+      },
+      "hex": "A5 5A 7F 07 00 00 CB 97"
+    },
+    "capture_req_v3": {
+      "fields": {
+        "req_id": 12,
+        "g_body": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "m_body": [
+          0.0,
+          0.0,
+          -0.8333333
+        ],
+        "m_src": "1 ToF",
+        "quality": 200,
+        "stair_hint": "-1 하강(F2 감지 분류)"
+      },
+      "hex": "A5 5A 10 08 1C 00 0C 00 00 00 00 00 00 00 00 00 00 80 3F 00 00 00 00 00 00 00 00 55 55 55 BF 01 C8 FF 2E B6",
+      "note": "[제안] v3 §8.1 + req_id u8(spec §13 #27). 28 B"
+    },
+    "poses": {
+      "fields": {
+        "req_id": 12,
+        "n": 3,
+        "exposures": [
+          {
+            "t_rel_us": 0,
+            "q_wxyz": [
+              1,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "t_rel_us": 310000,
+            "q": "x축 0.02°"
+          },
+          {
+            "t_rel_us": 620000,
+            "q": "x축 0.03°"
+          }
+        ]
+      },
+      "hex": "A5 5A 14 09 3E 00 0C 03 00 00 00 00 00 00 80 3F 00 00 00 00 00 00 00 00 00 00 00 00 F0 BA 04 00 00 00 80 3F D3 02 37 39 00 00 00 00 00 00 00 00 E0 75 09 00 FF FF 7F 3F 1E 42 89 39 00 00 00 00 00 00 00 00 01 F2",
+      "note": "[제안] v3 §8.1 POSES. 노출 시각은 A1 펄스 기준 상대 µs, 회전은 A1 몸체 기준 상대 쿼터니언(wxyz). v3의 60 B에 req_id u8, n u8(CAP.SEQ가 A1–B면 2)를 더했다"
+    },
+    "result_v3": {
+      "fields": {
+        "req_id": 12,
+        "status": "0 OK",
+        "direction": -1,
+        "n": 3,
+        "psi_0p01deg": -125,
+        "first_nosing_mm": 1020,
+        "params_version": 1,
+        "steps": [
+          {
+            "h_0p1mm": 1700,
+            "w_mm": 280,
+            "sigma_h_0p01mm": 45,
+            "flags": 0
+          },
+          {
+            "h_0p1mm": 1720,
+            "w_mm": 281,
+            "sigma_h_0p01mm": 50,
+            "flags": 0
+          },
+          {
+            "h_0p1mm": 1910,
+            "w_mm": 279,
+            "sigma_h_0p01mm": 60,
+            "flags": 0
+          }
+        ]
+      },
+      "hex": "A5 5A 91 0A 1F 00 0C 00 FF 03 83 FF FC 03 01 00 A4 06 18 01 2D 00 00 B8 06 19 01 32 00 00 76 07 17 01 3C 00 00 75 1F",
+      "expect_pico": {
+        "uniformity": "1 심함",
+        "why": "n = 3, med = 172.0 mm, 셋째 단 편차 19.0 mm > max(15, 3·√(0.60² + 0.50²) = 2.3) mm"
+      },
+      "note": "[제안] v3 §8.1 + req_id u8. 10 + 7·n B. 플래그 bit0 EDGE_MIX, bit1 GAP2, bit2 FAR, bit3 FIRST_FROM_IMU"
+    },
+    "result_v3_ambiguous": {
+      "fields": {
+        "req_id": 13,
+        "status": "1 AMBIGUOUS",
+        "direction": 0,
+        "n": 0,
+        "psi_0p01deg": 0,
+        "first_nosing_mm": 0,
+        "params_version": 1
+      },
+      "hex": "A5 5A 91 0B 0A 00 0D 01 00 00 00 00 00 00 01 00 16 CA",
+      "note": "I15: 상태가 OK가 아니면 단별 필드를 비운다(n = 0). Pico는 재촬영하지 않고(F2.RETAKE.ambiguous 0) F2_STATUS 0x87"
+    }
+  },
+  "log": {
+    "imu_record": {
+      "fields": {
+        "t_us": 1000000,
+        "kind": "0x01",
+        "omega_raw": [
+          10,
+          -5,
+          3
+        ],
+        "f_raw": [
+          100,
+          -200,
+          16384
+        ],
+        "chip_ts": "0x00012345",
+        "flags": 1
+      },
+      "hex": "A5 5A 40 42 0F 00 00 00 00 00 01 11 0A 00 FB FF 03 00 64 00 38 FF 00 40 45 23 01 00 01 34 34",
+      "note": "[제안] CRC 범위는 레코드 전체(t부터 payload 끝까지). S0 CLAUDE.md §3.1은 kind부터였으므로 시각이 보호되지 않았다. spec §10.1"
+    }
+  },
+  "_superseded": {
+    "f3_result_app_layout_v1": {
+      "fields": {
+        "req_id": 3,
+        "n": 7,
+        "riser_0p1mm": [
+          1620,
+          1615,
+          1630,
+          1625,
+          1610,
+          1775,
+          1620
+        ],
+        "nonuniform_mask": "0x0020",
+        "sd_0p1mm": 59,
+        "first_step_quality": 1,
+        "level": 0,
+        "calib_id": 3
+      },
+      "hex": "03 07 54 06 4F 06 5E 06 59 06 4A 06 EF 06 54 06 20 00 3B 00 01 00 03",
+      "note": "6번째 단(인덱스 5)은 중앙값보다 15.5 mm 높다. 표본 표준편차(5.9 mm)로 문턱 3s를 잡으면 17.7 mm라 이 단이 걸러지지 않는다(이상값이 자기 문턱을 키움). 강건 척도 1.4826·MAD = 0.74 mm를 쓰면 문턱은 max(10, 2.2) = 10 mm라 걸린다. spec §6.6 [제안]"
+    },
+    "f3_result_with_dir_v1": {
+      "hex": "03 07 54 06 4F 06 5E 06 59 06 4A 06 EF 06 54 06 20 00 3B 00 01 00 03 FF",
+      "note": "[미결-합의] 끝에 방향 i8 1바이트(+1 상승, −1 하강, 0 모름)를 붙인 안. 앱 배치에는 방향이 없어 '내려가는 계단'을 말할 근거가 없다. 끝에 붙이므로 기존 앱 파서는 그대로 읽힌다"
+    },
+    "capture_req_v2": {
+      "fields": {
+        "req_id": 12,
+        "g_body": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "m_body": [
+          0.0,
+          0.0,
+          -0.8333333
+        ],
+        "m_src": 1,
+        "h_quality": 200
+      },
+      "hex": "A5 5A 10 08 1C 00 0C 00 00 00 00 00 00 00 00 00 00 00 80 3F 00 00 00 00 00 00 00 00 55 55 55 BF 01 C8 E8 AE",
+      "note": "[제안] h_cam 대신 몸체 좌표 m_B를 보낸다. Pi가 자기 외부 보정 t_cam으로 h_cam = (1 − m_B·t_cam)/‖m_B‖를 계산한다. spec §9.2"
+    },
+    "result_v2": {
+      "fields": {
+        "req_id": 12,
+        "n": 7,
+        "riser_0p1mm_signed": [
+          -1620,
+          -1615,
+          -1630,
+          -1625,
+          -1610,
+          -1775,
+          -1620
+        ],
+        "nonuniform_mask": "0x00000020",
+        "sd_mm": 5.893903,
+        "first_step_quality": 1
+      },
+      "hex": "A5 5A 91 09 1A 00 0C 00 07 AC F9 B1 F9 A2 F9 A7 F9 B6 F9 11 F9 AC F9 20 00 00 00 DB 9A BC 40 01 9C 84",
+      "note": "[제안] 단차를 mm가 아니라 0.1 mm 부호 있는 i16로(음수 = 하강). 기존 mm 단위로는 SD ≤ 2 mm 검증과 BLE 0.1 mm 필드를 채울 분해능이 없다"
+    }
+  }
+}

@@ -1,0 +1,37 @@
+
+fw.elf:     file format elf32-littlearm
+
+
+Disassembly of section .data:
+
+20000100 <core0_ok>:
+20000100:	push	{r4, lr}
+20000102:	bl	20000120 <ram_helper>
+20000106:	cmp	r0, #0
+20000108:	bne.n	20000104 <core0_ok+0x4>
+2000010a:	pop	{r4, pc}
+
+20000120 <ram_helper>:
+20000120:	adds	r0, #1
+20000122:	bx	lr
+
+20000140 <core0_bad>:
+20000140:	push	{r4, lr}
+20000142:	bl	20000120 <ram_helper>
+20000146:	bl	10000200 <flash_helper>
+2000014a:	pop	{r4, pc}
+
+20000160 <core0_via_veneer>:
+20000160:	b.w	20000180 <__flash_only_veneer>
+
+20000180 <__flash_only_veneer>:
+20000180:	ldr.w	pc, [pc, #-4]	@ 20000184 <__flash_only_veneer+0x4>
+20000184:	.word	0x10000301
+
+Disassembly of section .text:
+
+10000200 <flash_helper>:
+10000200:	bx	lr
+
+10000300 <flash_only>:
+10000300:	bx	lr

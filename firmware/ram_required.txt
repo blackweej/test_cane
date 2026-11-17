@@ -1,0 +1,13 @@
+# 코어0에서 도는 함수 (CLAUDE.md 규칙 5). 한 줄에 하나. 각 함수는 __not_in_flash_func(또는 algo의 ALGO_RAM) + __noinline.
+# tools/check_ram.py가 맵과 디스어셈블리로 이 함수들과 그들이 부르는 모든 함수가 RAM에 있는지 본다.
+# 코어0 루프의 진입점 하나만 적으면 그 아래 호출(imu_drv_poll → imu_fifo_push, clock_map_*, clk_fit, att_prop_sample,
+# q_propagate, mx_qexp_cs, mx_sqrtf …)은 호출 추적이 따라간다. 인라인되지 않고 따로 불리는 함수도 적어 두면 맵 검사가 그 자리를 본다.
+core0_loop
+imu_drv_poll
+clock_map_den_sample
+att_prop_sample
+q_propagate
+clk_fit
+imu_fifo_push
+mx_qexp_cs
+cane_algo_assert_fail

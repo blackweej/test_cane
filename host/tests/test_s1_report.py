@@ -16,15 +16,18 @@ DUR_MIN = 10.0
 
 def synth(dur_s=DUR_S, t_boot=1_000_000, down_r=1.0, up_r=None, false_up_at=(), drop_down=(), drop_imu=(),
           corrupt_at=None, seed=1, fast_gyro_at=(), accel_sat_at=(), tof_period_us=None, tof_dup=False,
-          old_fw=False, sha=None, gap=None, stat_drop=None):
+          old_fw=False, sha=None, gap=None, stat_drop=None, pipe=True, pose_drop=0, fw_stage=None):
     """old_fw: S1STAT c 줄이 없는 펌웨어(묵은 버퍼 수정 전). sha: CFG의 레지스트리 SHA 앞 4 B(기본 = 호스트).
+    pipe: S1STAT d(판정 경로, 개발 세션 1 펌웨어) 줄을 낸다. pose_drop: 그 줄의 al_drop(초마다 늘어남).
+    fw_stage: CFG의 펌웨어 판(1 = S1 로그 빌드, 11 = 개발 세션 1). 기본은 old_fw면 1, 아니면 11.
     gap: (시작 s, 끝 s) 동안의 레코드를 모두 지운다(호스트가 안 읽은 공백). stat_drop: (s, n) = s초부터 S1STAT a의 imu_drop = n."""
     rng = np.random.default_rng(seed)
+    fw_stage = (1 if old_fw else 11) if fw_stage is None else fw_stage
     recs = []
     f = k.encode_record_frame
     sha = k.sha32_of(REGISTRY_SHA256) if sha is None else sha
     for part, text in enumerate([b"US.GUARD,", b"TOF.RATE"]):
-        recs.append((t_boot, f(t_boot, k.K_CFG, k.encode_cfg_payload(9, 0, 0, k.BUILD_LOG_USB, 1, 1, 0x10000, sha, 0,
+        recs.append((t_boot, f(t_boot, k.K_CFG, k.encode_cfg_payload(9, 0, 0, k.BUILD_LOG_USB, fw_stage, 1, 0x10000, sha, 0,
                                                                      part, 2, text))))
     recs.append((t_boot, f(t_boot, k.K_TEXT, b"S1INIT imu=1 whoami=0x6b tof=1 tof_st=0 us=1")))
     t0s = np.arange(t_boot, t_boot + int(dur_s * 1e6), P.US_FRAME_US)
@@ -80,6 +83,10 @@ def synth(dur_s=DUR_S, t_boot=1_000_000, down_r=1.0, up_r=None, false_up_at=(), 
         recs.append((t, f(t, k.K_TEXT, f"S1STAT b us_ovr=0 us_rst=0 ka={s // 10}".encode())))
         if not old_fw:
             recs.append((t, f(t, k.K_TEXT, b"S1STAT c tof_poll=0 tof_err=0 tof_dup=0 unconn=0")))
+        if pipe and not old_fw:   # 1 s에 아래·위 약 10.5, ToF 15
+            recs.append((t, f(t, k.K_TEXT, f"S1STAT d ev_us={10 * s} ev_usu={10 * s} ev_tof={15 * s} al_ok={35 * s} "
+                                           f"al_wait={s} al_wait_max=4000 al_drop={pose_drop * s} al_nopose=0 "
+                                           f"pend_full=0 mode=2".encode())))
     if gap is not None:
         g0, g1 = t_boot + int(gap[0] * 1e6), t_boot + int(gap[1] * 1e6)
         recs = [x for x in recs if not g0 <= x[0] < g1]
@@ -130,7 +137,7 @@ def test_clean_log_measures():
     rep = analyze.analyze_bytes(synth(), scene_down=(0.9, 1.1), scene_up="none")
     assert rep.crc_errors == 0 and len(rep.boots) == 1
     b = rep.boots[0]
-    assert b.reboot_cause == "POR" and b.fw_stage == 1 and b.provisional_keys == ["US.GUARD", "TOF.RATE"]
+    assert b.reboot_cause == "POR" and b.fw_stage == 11 and b.provisional_keys == ["US.GUARD", "TOF.RATE"]
     for ch in ("down", "up"):
         assert b.us[ch].rate_min_window_hz >= int(1.0 / P.US_FRAME_SI)
         assert b.us[ch].interval_max_ms <= P.US_FRAME_US / 1000 + 0.5
@@ -407,3 +414,18 @@ def test_tof_clean_has_no_duplicates():
     b = analyze.analyze_bytes(synth()).longest
     assert b.tof["dup_frames"] == 0
     assert b.tof["period_ms_median"] == pytest.approx(1000.0 / P.TOF_RATE, abs=0.01)
+
+
+def test_pose_drop_item(tmp_path):
+    """T1-2.11: S1STAT d의 al_drop ÷ 거리 사건. 1 % 넘으면 FAIL.
+    S1 로그 빌드(펌웨어 판 1)의 기록은 해당 없음이고 시험 1 판정을 막지 않는다(지금 릴리스로 하는 1시간 재측정).
+    세션 1 판인데 d 줄이 없으면 판정 불가."""
+    _, items, _, _ = run_report(tmp_path, [(synth(), BENCH)], test="1")
+    assert items["T1-2.11"]["result"] == "PASS"
+    _, items, _, rc = run_report(tmp_path, [(synth(pose_drop=1), BENCH)], test="1")   # 1/35 ≈ 2.9 %
+    assert items["T1-2.11"]["result"] == "FAIL" and rc == 1
+    tests, items, _, rc = run_report(tmp_path, [(synth(pipe=False, fw_stage=1), BENCH)], test="1")
+    assert items["T1-2.11"]["result"] == "해당 없음"
+    assert tests[1]["result"] == "PASS" and rc == 0
+    _, items, _, _ = run_report(tmp_path, [(synth(pipe=False), BENCH)], test="1")
+    assert items["T1-2.11"]["result"] == "판정 불가"

@@ -101,7 +101,7 @@ python -m s1.report --manifest ../data/s1/manifest.json --out ../results/s1/repo
 | T1-2.8 | 장면 밖 거리 0 | 정지 장면 기준 밖 유효 거리 0 | 다른 채널 직후면 겹침(I13), 아니면 실제 반사인지 시험자 기록과 대조 | C2, I13 | 로그 도구(의심 시각을 보인다) |
 | T1-2.9 | ToF INT → 판독 | 보고: 99 백분위 | 코어1 바퀴 | M8 | 로그 도구 |
 | T1-2.10 | 움직이며 잰 시계 잔차 | 벽 앞에서 앞뒤로 움직인 기록에 T1-2.4 기준 | DEN 표시가 오름 뒤인가(첫 기동에서 오름 뒤로 확인, 정지 기록만) | M7, S1 기동 2단계 | 측정 + 로그 도구, 지금 |
-| T1-2.11 | 자세 지연 폐기율 | < 1 % | align, clock_map | S3 | 세션 1 |
+| T1-2.11 | 자세 지연 폐기율 | < 1 %, 대기 칸 넘침 0 | align, clock_map, 코어0 판독(T1-2.1) | S3 | 로그 도구(S1STAT d, 세션 1 펌웨어) |
 
 ### 층 3 전원
 
@@ -211,11 +211,11 @@ V1·V3·V3′(T3-1.1–1.3, T3-2.1)이 실패하면 §1 사용자 결정 1을 �
 
 | 번호 | 확인 | 기준 | 실패하면 볼 곳 | 옛 번호 | 도구·시점 |
 | --- | --- | --- | --- | --- | --- |
-| T3-0.1 | 검사 도구 | `tools/check_all.py` 통과: 기준 벡터(C·Python), 로그 레코드, I7, I13, 코어0 RAM, 수학 함수, 키 참조, 소스 목록, I16 | 해당 검사의 출력 | S0 | 언제나, 커밋·굽기 전 |
+| T3-0.1 | 검사 도구 | `tools/check_all.py` 통과: 기준 벡터(C·Python), 로그 레코드, I7, I13, 코어0 RAM(펌웨어 빌드 링크 뒤 `check_ram`), 수학 함수, 키 참조, 소스 목록, I16, I9·I5 소유자(`check_owners`) | 해당 검사의 출력 | S0 | 언제나, 커밋·굽기 전. pico-sdk가 없는 PC는 `--no-fw`(RAM 제외라고 알린다) |
 | T3-0.2 | C 단위 시험 | ctest 통과(정적 단언 I1·I2 포함) | 해당 시험 | S0 | 언제나 |
 | T3-0.3 | Python 시험 | pytest 통과(skip 수로 RAM 시험이 돌았는지 본다) | 해당 시험 | — | 언제나 |
-| T3-0.4 | 불변 조건 깨뜨리기 | 명세 §3.5의 깨뜨리는 시험: I3, I4, I7, I9, I11, I13, I14, I15, I16, I17, 포인터 ACT_SPAN | 해당 모듈 | S3–S5 | 그 모듈을 만드는 세션 |
-| T3-0.5 | 경계·반례 | CLAUDE.md 테스트 원칙의 경계(359°↔1°, 무효값, u8 순번, u64 시각, epoch, ψ 전환)와 반례(n = 2 균일성, `uart.result_v3`) | 해당 식 | — | 그 식을 만드는 세션 |
+| T3-0.4 | 불변 조건 깨뜨리기 | 명세 §3.5의 깨뜨리는 시험: I3, I4, I7, I9, I11, I13, I14, I15, I16, I17, 포인터 ACT_SPAN | 해당 모듈 | S3–S5 | 그 모듈을 만드는 세션. 있음: I3 ctest `ground_est`, I4 `align_i4`, I5·I9 `i9_i5_breaks_outside_owner`(+ 구동 전 ACT_SPAN 순서 `replay_selftest`), I7 `i7_breaks_*`, I13 `i13_breaks_outside_us_seq`, I14·I15·I16 pytest(`pi/tests`, `host/tests/test_protocol.py`, `tools/tests/test_check_tools.py`), I17 `arb_rules`. 남음: I11(flash_q, 세션 4), 포인터 ACT_SPAN(ptr_drv, 세션 2) |
+| T3-0.5 | 경계·반례 | CLAUDE.md 테스트 원칙의 경계(359°↔1°, 무효값, u8 순번, u64 시각, epoch, ψ 전환)와 반례(n = 2 균일성, `uart.result_v3`) | 해당 식 | — | 그 식을 만드는 세션. 있음: 359°↔1° `dist_pipe`·`mathx_max_error`, 무효값 0xFFFF `s1_algo`·`log_records_c_and_python`, u32 µs 넘어감 `align_i4`, epoch 경계 보간 `align_i4`·`dist_pipe`, ψ 전환 `core0_algo`, n = 2 반례 `host/tests/test_f2sim.py`(기준 구현), `uart.result_v3` `golden_vectors_c_and_python`. 남음: u8 순번 255 → 0(nav_status, 세션 2), n = 2 반례의 C 구현(f5_ref, 세션 3) |
 
 ### 층 1 합성 정답
 
@@ -255,14 +255,14 @@ V1·V3·V3′(T3-1.1–1.3, T3-2.1)이 실패하면 §1 사용자 결정 1을 �
 
 | 번호 | 확인 | 기준 | 실패하면 볼 곳 | 옛 번호 | 도구·시점 |
 | --- | --- | --- | --- | --- | --- |
-| T3-3.1 | 재생 ↔ 기준 구현 | `host/replay` ↔ `host/ref` 연속값 허용 오차 안, 판정 토큰 일치율 | `firmware/algo` | S3 | `host/compare.py`, 세션 1 |
-| T3-3.2 | 재생 결정성 | 같은 로그를 두 번 재생하면 비트 단위로 같다(명세 §12.3) | 비결정 입력이 로그에 없음 | S3 | 세션 1 |
+| T3-3.1 | 재생 ↔ 기준 구현 | `host/replay` ↔ `host/ref` 연속값 허용 오차 안, 판정 토큰 일치율 | `firmware/algo` | S3 | 합성 표본: ctest `ground_est_c_and_python`(`tools/check_algo_ref.py`, 분류·F1 판정 차이 0, m 상대 차 ≤ 2.4e-7). 실로그: `host/ref` 로그 입력이 아직 없다(지팡이 보행 기록 뒤). `host/compare.py`는 층 4(실기 ↔ 재생) 도구다 |
+| T3-3.2 | 재생 결정성 | 같은 로그를 두 번 재생하면 비트 단위로 같다(명세 §12.3) | 비결정 입력이 로그에 없음 | S3 | `host/replay` 자기 시험(ctest `replay_selftest`)으로 기제 확인, 실로그는 세션 1 펌웨어 기록 뒤 |
 
 ### 층 4 실기 = 재생
 
 | 번호 | 확인 | 기준 | 실패하면 볼 곳 | 옛 번호 | 도구·시점 |
 | --- | --- | --- | --- | --- | --- |
-| T3-4.1 | 실기 ↔ 재생 | 실기 DECISION과 재생 판정 토큰이 비트 일치 | 명세 §12.2의 네 후보 | S3 | 세션 1 |
+| T3-4.1 | 실기 ↔ 재생 | 실기 DECISION과 재생 판정 토큰이 비트 일치, EVT 열 일치 | 명세 §12.2의 네 후보 | S3 | `CANE_LOG_DECISION=ON CANE_LOG_WAIT_HOST=ON` 빌드로 기록 → `python host/compare.py <로그>`(0 일치, 1 불일치, 3 중간 시작이라 판정 불가) |
 
 ## 5. 옛 번호 → 새 번호
 

@@ -33,6 +33,8 @@ JUDGE = "판정"
 DEFAULT_DURATION_S = 3600     # 시험 1 "1시간 기록"(옛 C1·C2)의 값이라 레지스트리 키가 아니다
 LONG_PURPOSES = ("crc1h", "seq1h")
 SHOW_MAX = 5                  # 값 칸에 늘어놓을 사례 수(표시용, 판정에 쓰지 않음)
+POSE_DROP_MAX = 0.01          # T1-2.11 자세 지연 폐기율 < 1 %(옛 S3 통과 조건, docs/verification.md)라 레지스트리 키가 아니다
+FW_STAGE_SESSION1 = 11        # CFG 펌웨어 판: 1 = S1 로그 빌드(판정 없음), 11–14 = 개발 세션 1–4(firmware/src/core1/cfg_stat.c)
 MS_PER_S = 1000.0             # 단위 정의
 MILLI = 1000.0                # odr_mhz(mHz) → Hz
 V0_SCENES = {"indoor": "실내", "sidewalk": "보도", "slope": "경사", "curb": "연석", "sunlight": "직사광",
@@ -389,6 +391,25 @@ def _false_echo(c, b):
 
 
 @_need_boot
+def _pose_drop(c, b):
+    """S1STAT d(세션 1 펌웨어): 거리 사건 중 자세 조회가 TIME.ALIGN_WAIT 안에 안 돼 버린 비율(명세 §5.3).
+    판정 경로가 없는 펌웨어(S1 로그 빌드)의 기록에는 이 항목이 없다: 해당 없음(시험 판정을 막지 않는다)."""
+    st = b.stat
+    if b.fw_stage is not None and b.fw_stage < FW_STAGE_SESSION1:
+        return NA, f"펌웨어 판 {b.fw_stage}: 판정 경로가 없는 S1 로그 빌드(세션 1 펌웨어부터 판정)"
+    if any(key not in st for key in ("ev_us", "ev_usu", "ev_tof", "al_drop")):
+        return UNDECIDED, "S1STAT d 없음(세션 1 펌웨어인데 통계 줄이 없다: 기록 경로·펌웨어 판 확인)"
+    n = st["ev_us"] + st["ev_usu"] + st["ev_tof"]
+    if n == 0:
+        return UNDECIDED, "거리 사건 0"
+    r = st["al_drop"] / n
+    v = (f"버림 {st['al_drop']} / 사건 {n} = {100 * r:.3f} %, 기다린 사건 {st.get('al_wait', 0)}, "
+         f"최대 대기 {st.get('al_wait_max', 0)} µs(TIME.ALIGN_WAIT {P.TIME_ALIGN_WAIT} ms), "
+         f"자세 없음(IMU 무효) {st.get('al_nopose', 0)}, 대기 칸 넘침 {st.get('pend_full', 0)}")
+    return (PASS if r < POSE_DROP_MAX and st.get("pend_full", 0) == 0 else FAIL), v
+
+
+@_need_boot
 def _tof_latency(c, b):
     p = b.tof.get("int_to_read_ms_p99")
     return REPORT, "ToF 프레임 없음" if p is None else f"INT → 판독 시작 99 백분위 {p:.2f} ms"
@@ -533,6 +554,8 @@ T1_ITEMS: list[Item] = [
          "다른 채널이 쏜 직후면 듣는 구간 겹침(I13). 아니면 실제 반사인지(사람·물체·천장) 시험자 기록과 대조",
          "C2, I13", _false_echo),
     Item("T1-2.9", "ToF INT → 판독", REPORT, "99 백분위", "크면 코어1 바퀴가 늦다", "M8", _tof_latency),
+    Item("T1-2.11", "자세 지연 폐기율", JUDGE, "< 1 %, 대기 칸 넘침 0(S1STAT d)",
+         "코어0 판독이 늦다(T1-2.1, FIFO 문턱), 시계 대응(T1-2.4), 코어1 바퀴(T1-2.9)", "S3", _pose_drop),
     Item("T1-3.1", "킵얼라이브 펄스", REPORT, "부팅 뒤 시간 ÷ PWR.KEEPALIVE 주기와 비슷하다", "pwr_sw, GP7", "C4",
          _keepalive),
 ]
@@ -658,13 +681,15 @@ def evaluate_test(test: int, entries: list[dict], reps: list[LogReport], dur_min
             sums.append(ItemSummary(it, res, [("(기록 전체)", res, val)]))
             continue
         vals = [(le.file, row.result, row.value) for le in logs for row in le.rows if row.item is it]
-        if vals:
+        if vals and all(v[1] == NA for v in vals):
+            res = NA   # 모든 기록에 해당 없음(예: 그 기능이 없는 펌웨어 판): 시험 판정에 넣지 않는다
+        elif vals:
             res = aggregate([v[1] for v in vals], it.agg)
         else:
             res = REPORT if it.kind == REPORT else UNDECIDED
             vals = [("—", res, "해당 기록 없음")]
         sums.append(ItemSummary(it, res, vals))
-    gated = [s for s in sums if s.item.kind == JUDGE and s.item.gate]
+    gated = [s for s in sums if s.item.kind == JUDGE and s.item.gate and s.result != NA]
     if gated and all(s.result == PASS for s in gated):
         result = PASS
     elif any(s.result == FAIL for s in gated):

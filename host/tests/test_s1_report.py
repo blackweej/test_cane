@@ -1,5 +1,6 @@
-"""S1 분석·리포트 시험: 정답을 아는 합성 로그로 판정이 맞게 나오는지 본다.
-합성 로그는 펌웨어와 같은 배치(cane_log.kinds 인코더)로 만든다: CFG, S1INIT, 1 s S1STAT, IMU(1667 Hz, DEN), 초음파 US.FRAME 바퀴, ToF 15 Hz."""
+"""시험 1·2 로그 항목(s1.checks)·리포트·기록기 시험: 정답을 아는 합성 로그로 판정과 "가장 아래 실패 층"이 맞게 나오는지 본다.
+합성 로그는 펌웨어와 같은 배치(cane_log.kinds 인코더)로 만든다: CFG, S1INIT, 1 s S1STAT a·b·c, IMU(1667 Hz, DEN),
+초음파 US.FRAME 바퀴, ToF 15 Hz."""
 import json
 
 import numpy as np
@@ -7,18 +8,21 @@ import pytest
 
 from cane_log import kinds as k
 from cane_log.params import REGISTRY_SHA256, params as P
-from s1 import analyze, report
+from s1 import analyze, checks, report
 
 DUR_S = 12.0          # 시험용 짧은 로그(리포트의 1시간 기준을 --duration-min으로 줄여 본다)
 DUR_MIN = 10.0
 
 
 def synth(dur_s=DUR_S, t_boot=1_000_000, down_r=1.0, up_r=None, false_up_at=(), drop_down=(), drop_imu=(),
-          corrupt_at=None, seed=1, fast_gyro_at=(), accel_sat_at=(), tof_period_us=None, tof_dup=False):
+          corrupt_at=None, seed=1, fast_gyro_at=(), accel_sat_at=(), tof_period_us=None, tof_dup=False,
+          old_fw=False, sha=None, gap=None, stat_drop=None):
+    """old_fw: S1STAT c 줄이 없는 펌웨어(묵은 버퍼 수정 전). sha: CFG의 레지스트리 SHA 앞 4 B(기본 = 호스트).
+    gap: (시작 s, 끝 s) 동안의 레코드를 모두 지운다(호스트가 안 읽은 공백). stat_drop: (s, n) = s초부터 S1STAT a의 imu_drop = n."""
     rng = np.random.default_rng(seed)
     recs = []
     f = k.encode_record_frame
-    sha = k.sha32_of(REGISTRY_SHA256)
+    sha = k.sha32_of(REGISTRY_SHA256) if sha is None else sha
     for part, text in enumerate([b"US.GUARD,", b"TOF.RATE"]):
         recs.append((t_boot, f(t_boot, k.K_CFG, k.encode_cfg_payload(9, 0, 0, k.BUILD_LOG_USB, 1, 1, 0x10000, sha, 0,
                                                                      part, 2, text))))
@@ -67,11 +71,18 @@ def synth(dur_s=DUR_S, t_boot=1_000_000, down_r=1.0, up_r=None, false_up_at=(), 
             for h in (0, 1):
                 recs.append((tr, f(tr, k.K_TOF, k.encode_tof_payload(seq & 0xFFFF, h, tr + 300, tr + 6300, zones))))
             seq += 1
-    # 1 s 통계
+    # 1 s 통계: 펌웨어처럼 a, b, c 순서(old_fw면 c 없음)
     for s in range(1, int(dur_s)):
         t = t_boot + s * 1_000_000
-        recs.append((t, f(t, k.K_TEXT, b"S1STAT a imu_drop=0 q0_drop=0 boot_skip=40 fifo_ovr=0 gap_viol=0 assert=0@0")))
+        drop = stat_drop[1] if stat_drop and s >= stat_drop[0] else 0
+        recs.append((t, f(t, k.K_TEXT, f"S1STAT a imu_drop={drop} q0_drop=0 boot_skip=40 fifo_ovr=0 gap_viol=0 "
+                                       f"assert=0@0".encode())))
         recs.append((t, f(t, k.K_TEXT, f"S1STAT b us_ovr=0 us_rst=0 ka={s // 10}".encode())))
+        if not old_fw:
+            recs.append((t, f(t, k.K_TEXT, b"S1STAT c tof_poll=0 tof_err=0 tof_dup=0 unconn=0")))
+    if gap is not None:
+        g0, g1 = t_boot + int(gap[0] * 1e6), t_boot + int(gap[1] * 1e6)
+        recs = [x for x in recs if not g0 <= x[0] < g1]
     recs.sort(key=lambda x: x[0])
     data = bytearray(b"".join(r for _, r in recs))
     if corrupt_at is not None:
@@ -89,15 +100,30 @@ def write_manifest(tmp_path, logs):
     return tmp_path / "manifest.json"
 
 
-def run_report(tmp_path, logs):
+def run_report(tmp_path, logs, test="all"):
+    """반환: (시험 번호 → 시험 JSON, 항목 번호 → 항목 JSON, 리포트 경로, 종료 코드)"""
     man = write_manifest(tmp_path, logs)
     out = tmp_path / "r.md"
-    report.main(["--manifest", str(man), "--out", str(out), "--duration-min", str(DUR_MIN)])
-    return {v["code"]: v for v in json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))}, out
+    rc = report.main(["--manifest", str(man), "--out", str(out), "--duration-min", str(DUR_MIN), "--test", test])
+    data = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
+    tests = {t["test"]: t for t in data["tests"]}
+    items = {i["id"]: i for t in data["tests"] for i in t["items"]}
+    return tests, items, out, rc
 
 
-CELL = {"purpose": ["crc1h", "seq1h", "cell1h"], "scene": "indoor", "power": "cell", "vbus": "cut",
-        "scene_down": "0.9:1.1", "scene_up": "none"}
+def log_rows(tests, test, file):
+    le = next(x for x in tests[test]["logs"] if x["file"] == file)
+    return le, {r["id"]: r for r in le["rows"]}
+
+
+BENCH = {"purpose": ["crc1h", "seq1h"], "scene": "indoor", "power": "usb", "vbus": "connected",
+         "scene_down": "0.9:1.1", "scene_up": "none"}
+CELL = {**BENCH, "purpose": ["crc1h", "seq1h", "cell1h"], "power": "cell", "vbus": "cut"}
+
+
+def v0_logs(scenes=None):
+    return [(synth(seed=i), {"purpose": ["v0"], "scene": s, "power": "usb", "vbus": "connected"})
+            for i, s in enumerate(scenes or checks.V0_SCENES)]
 
 
 def test_clean_log_measures():
@@ -108,27 +134,34 @@ def test_clean_log_measures():
     for ch in ("down", "up"):
         assert b.us[ch].rate_min_window_hz >= int(1.0 / P.US_FRAME_SI)
         assert b.us[ch].interval_max_ms <= P.US_FRAME_US / 1000 + 0.5
-        assert b.us[ch].false_echo_suspect == 0
+        assert b.us[ch].false_echo_suspect == 0 and b.us[ch].false_echo_spans == []
     assert b.us["up"].noecho == b.us["up"].pings and b.us["up"].fall_timeout == b.us["up"].pings
     assert b.imu["missing_by_chip_ts"] == 0 and b.imu["den_rising"] == b.us["down"].pings
+    assert b.imu["accel_norm_mean_mg"] == pytest.approx(2048 * P.IMU_SENS_XL)
     assert b.tof["frames"] == pytest.approx(DUR_S * P.TOF_RATE, abs=1) and b.tof["incomplete"] == 0
     assert b.tof["valid_zone_share"] == 1.0
     assert b.clock["pairs"] == b.us["down"].pings and b.clock["rms_us_max"] < 400  # 합성 DEN 지연 0–600 µs 균등
-    assert b.stall_gaps == 0
+    assert b.stall_gaps == 0 and b.stall_list == [] and b.drop_spans == []
+    assert b.stat["unconn"] == 0
 
 
 def test_all_pass(tmp_path):
-    v0 = [(synth(seed=i), {"purpose": ["v0"], "scene": s, "power": "usb", "vbus": "connected"})
-          for i, s in enumerate(report.V0_SCENES)]
-    res, out = run_report(tmp_path, [(synth(), CELL)] + v0)
-    assert [res[c]["result"] for c in ("C1", "C2", "C3", "C4")] == ["PASS"] * 4
-    assert "S1 합격 판정 리포트" in out.read_text(encoding="utf-8")
+    tests, items, out, rc = run_report(tmp_path, [(synth(), CELL)] + v0_logs())
+    assert tests[1]["result"] == "PASS" and tests[2]["result"] == "PASS" and rc == 0
+    assert tests[1]["lowest_fail_layer"] is None
+    judged = [i for i in items.values() if i["kind"] == "판정" and i["id"].startswith("T1")]
+    assert judged and all(i["result"] == "PASS" for i in judged)
+    assert items["T2-3.1"]["result"] == "PASS" and items["T2-3.2"]["result"] == "PASS"
+    assert items["T2-4.9"]["result"] == "PASS"
+    text = out.read_text(encoding="utf-8")
+    assert "시험 1 — 센서 벤치" in text and "| T1-0.1 |" in text and "docs/verification.md" in text
 
 
-def test_crc_error_after_sync_fails_c1(tmp_path):
-    res, _ = run_report(tmp_path, [(synth(corrupt_at=0.5), CELL)])
-    assert res["C1"]["result"] == "FAIL"
-    assert res["C1"]["logs"][0]["crc_errors_after_sync"] >= 1
+def test_crc_error_after_sync_fails_layer0(tmp_path):
+    tests, items, _, rc = run_report(tmp_path, [(synth(corrupt_at=0.5), BENCH)], test="1")
+    assert items["T1-0.3"]["result"] == "FAIL" and rc == 1
+    assert tests[1]["lowest_fail_layer"] == 0
+    assert "첫 정상 레코드 뒤 1" in items["T1-0.3"]["values"][0]["value"]
 
 
 def test_partial_frame_before_sync_is_not_counted():
@@ -138,36 +171,86 @@ def test_partial_frame_before_sync_is_not_counted():
     assert rep.crc_errors_after_sync == 0
 
 
-def test_reboot_fails_cell_and_c1(tmp_path):
+def test_old_firmware_gap_points_to_layer0(tmp_path):
+    """2026-11-17 기록의 모양: 옛 펌웨어(S1STAT c 없음), 호스트가 안 읽은 공백 동안 IMU 버림이 늘었다.
+    가장 아래 실패 층은 0(펌웨어 판·공백)이고, 공백 탓에 깨진 초음파 주기(층 2)는 '아래 층 영향 가능'으로 묶인다."""
+    data = synth(old_fw=True, gap=(3.0, 8.0), stat_drop=(8, 5000))
+    tests, items, out, _ = run_report(tmp_path, [(data, BENCH)], test="1")
+    assert tests[1]["lowest_fail_layer"] == 0
+    assert items["T1-0.1"]["result"] == "FAIL" and "unconn" in items["T1-0.1"]["values"][0]["value"]
+    assert items["T1-0.5"]["result"] == "FAIL"
+    assert "그사이 IMU 버림 +5000" in items["T1-0.5"]["values"][0]["value"]
+    le, rows = log_rows(tests, 1, "log0.bin")
+    assert le["lowest_fail_layer"] == 0
+    assert rows["T1-2.6"]["result"] == "FAIL" and rows["T1-2.6"]["below"] is True
+    assert rows["T1-0.1"]["below"] is False
+    assert "s에 끝남" in rows["T1-2.6"]["value"]
+    text = out.read_text(encoding="utf-8")
+    assert "가장 아래 실패 층: 0(기록·판)" in text and "(아래 층 영향 가능)" in text
+
+
+def test_registry_mismatch_fails(tmp_path):
+    _, items, _, _ = run_report(tmp_path, [(synth(sha=0x12345678), BENCH)], test="1")
+    assert items["T1-0.2"]["result"] == "FAIL" and "12345678" in items["T1-0.2"]["values"][0]["value"]
+
+
+def test_reboot_fails_layer0_and_hour(tmp_path):
     two = synth(dur_s=6) + synth(dur_s=8, seed=2)   # 두 번째 부팅: 시각이 다시 1 s부터
-    res, _ = run_report(tmp_path, [(two, CELL)])
-    assert res["C4"]["result"] == "FAIL" and res["C4"]["logs"][0]["boots"] == 2
-    assert res["C1"]["result"] == "FAIL"
+    _, items, _, _ = run_report(tmp_path, [(two, CELL)])
+    assert items["T1-0.4"]["result"] == "FAIL"
+    assert items["T2-4.9"]["result"] == "FAIL" and "부팅 2번" in items["T2-4.9"]["values"][0]["value"]
 
 
-def test_vbus_connected_cell_is_undecided(tmp_path):
-    res, _ = run_report(tmp_path, [(synth(), {**CELL, "vbus": "connected"})])
-    assert res["C4"]["result"] == "판정 불가"
+def test_hour_item_does_not_gate(tmp_path):
+    """전체 시험 1시간 동작(T2-4.9)은 막지 않는다(2026-11-18 사용자 결정): 실패해도 시험 2 판정은 PASS."""
+    short_cell = {"purpose": ["cell1h"], "scene": "indoor", "power": "cell", "vbus": "cut"}
+    tests, items, _, rc = run_report(tmp_path, [(synth(dur_s=6), short_cell)] + v0_logs(), test="2")
+    assert items["T2-4.9"]["result"] == "FAIL" and items["T2-4.9"]["gate"] is False
+    assert tests[2]["result"] == "PASS" and rc == 0
 
 
-def test_false_echo_on_empty_scene_fails_c2(tmp_path):
-    res, _ = run_report(tmp_path, [(synth(false_up_at=(30, 31, 90)), CELL)])
-    assert res["C2"]["result"] == "FAIL"
-    assert res["C2"]["logs"][0]["up"]["false_echo_suspect"] == 3
+def test_hour_vbus_connected_is_undecided(tmp_path):
+    _, items, _, _ = run_report(tmp_path, [(synth(), {**CELL, "vbus": "connected"})])
+    assert items["T2-4.9"]["result"] == "판정 불가"
+
+
+def test_hour_late_attach_passes(tmp_path):
+    """USB 없이 돌리다가 끝에 연결: 첫 레코드가 부팅 뒤 기준 시간을 넘었으면 그동안 꺼지지 않았다."""
+    late = {"purpose": ["cell1h"], "scene": "indoor", "power": "cell", "vbus": "connected"}
+    _, items, _, _ = run_report(tmp_path, [(synth(dur_s=3, t_boot=int((DUR_MIN + 5) * 1e6)), late)], test="2")
+    assert items["T2-4.9"]["result"] == "PASS" and "늦게 연결" in items["T2-4.9"]["values"][0]["value"]
+
+
+def test_false_echo_on_empty_scene_fails_with_times(tmp_path):
+    _, items, _, _ = run_report(tmp_path, [(synth(false_up_at=(30, 31, 90)), BENCH)], test="1")
+    it = items["T1-2.8"]
+    assert it["result"] == "FAIL"
+    v = it["values"][0]["value"]
+    assert "위(none) 3" in v and "때:" in v and "2번" in v      # 이웃한 30·31은 한 구간, 90은 따로
+
+
+def test_echo_spans_group_neighbours():
+    b = analyze.analyze_bytes(synth(false_up_at=(30, 31, 90)), scene_down=(0.9, 1.1), scene_up="none").longest
+    spans = b.us["up"].false_echo_spans
+    assert [s["n"] for s in spans] == [2, 1]
+    assert spans[0]["t0_s"] < spans[0]["t1_s"] < spans[1]["t0_s"]
 
 
 def test_no_scene_is_undecided(tmp_path):
-    meta = {**CELL, "scene_down": None, "scene_up": None}
-    res, _ = run_report(tmp_path, [(synth(), meta)])
-    assert res["C2"]["result"] == "판정 불가"
+    meta = {**BENCH, "scene_down": None, "scene_up": None}
+    tests, items, _, _ = run_report(tmp_path, [(synth(), meta)], test="1")
+    assert items["T1-2.8"]["result"] == "판정 불가"
+    assert tests[1]["result"] == "판정 불가"
 
 
 def test_dropped_pings_fail_rate(tmp_path):
     # 연속 4핑 빠짐 → 핑 간격 5바퀴(US.FRAME 95 ms면 475 ms) > 100 ms, 1 s 창의 핑 수 < 10
-    res, _ = run_report(tmp_path, [(synth(drop_down=(50, 51, 52, 53)), CELL)])
-    row = res["C2"]["logs"][0]
-    assert res["C2"]["result"] == "FAIL" and row["down"]["interval_max_ms"] == pytest.approx(5 * P.US_FRAME_US / 1000, abs=1)
-    assert row["down"]["rate_min_1s_hz"] < P.USU_RATE_MIN_SI
+    _, items, _, _ = run_report(tmp_path, [(synth(drop_down=(50, 51, 52, 53)), BENCH)], test="1")
+    it = items["T1-2.6"]
+    assert it["result"] == "FAIL" and f"{5 * P.US_FRAME_US / 1000:.1f} ms" in it["values"][0]["value"]
+    b = analyze.analyze_bytes(synth(drop_down=(50, 51, 52, 53))).longest
+    assert b.us["down"].rate_min_window_hz < P.USU_RATE_MIN_SI
+    assert b.us["down"].interval_max_at_s == pytest.approx((1_000_000 + 54 * P.US_FRAME_US) / 1e6)
 
 
 def test_missing_imu_samples_counted():
@@ -175,14 +258,30 @@ def test_missing_imu_samples_counted():
     assert rep.boots[0].imu["missing_by_chip_ts"] == 5
 
 
+def test_drop_spans_use_first_line_as_baseline():
+    """버림 계수는 부팅 뒤 누적이라 포트를 다시 연 기록의 첫 줄에 앞 연결의 버림이 있다. 그것은 '버린 때'가 아니다."""
+    b = analyze.analyze_bytes(synth(stat_drop=(1, 777))).longest        # 첫 줄부터 777: 늘어난 때 없음
+    assert b.drop_spans == [] and b.stat["imu_drop"] == 777
+    b = analyze.analyze_bytes(synth(stat_drop=(5, 300))).longest        # 5초 줄에서 늘었다
+    assert len(b.drop_spans) == 1 and b.drop_spans[0]["imu"] == 300 and b.drop_spans[0]["t0_s"] == pytest.approx(6.0)
+
+
 def test_v0_missing_scene_fails(tmp_path):
-    scenes = [s for s in report.V0_SCENES if s != "curb"]
-    v0 = [(synth(seed=i), {"purpose": ["v0"], "scene": s, "power": "usb", "vbus": "connected"})
-          for i, s in enumerate(scenes)]
-    res, _ = run_report(tmp_path, v0)
-    assert res["C3"]["result"] == "FAIL"
-    bad = [x for x in res["C3"]["logs"] if x["result"] == "FAIL"]
-    assert len(bad) == 1 and "curb" in bad[0]["scene"]
+    scenes = [s for s in checks.V0_SCENES if s != "curb"]
+    _, items, _, _ = run_report(tmp_path, v0_logs(scenes), test="2")
+    it = items["T2-3.1"]
+    assert it["result"] == "FAIL" and "빠짐: 연석" in it["values"][0]["value"]
+
+
+def test_v0_path_catches_walking_fault(tmp_path):
+    """장면마다 쓸 수 있는 기록이 있어도(T2-3.1 PASS) 보행 기록 하나가 CRC 오류면 T2-3.2가 층 0으로 가리킨다."""
+    bad = (synth(seed=9, corrupt_at=0.3), {"purpose": ["v0"], "scene": "sidewalk", "power": "usb", "vbus": "connected"})
+    tests, items, _, rc = run_report(tmp_path, v0_logs() + [bad], test="2")
+    assert items["T2-3.1"]["result"] == "PASS"
+    it = items["T2-3.2"]
+    assert it["result"] == "FAIL" and rc == 1
+    bad_row = next(v for v in it["values"] if v["file"] == "log6.bin")
+    assert bad_row["result"] == "FAIL" and "층 0" in bad_row["value"] and "T1-0.3" in bad_row["value"]
 
 
 def test_capture_live_parser_matches_whole_file():
@@ -200,18 +299,91 @@ def test_capture_live_parser_matches_whole_file():
     assert live.stats.records == whole.records and live.stats.crc_errors == 0
 
 
-def test_fs_review_r1(tmp_path):
-    res, _ = run_report(tmp_path, [(synth(fast_gyro_at=(500, 501), accel_sat_at=(900,)), CELL)])
-    r1 = res["R1"]
-    assert r1["result"] == "재검토 필요"
-    row = r1["logs"][0]
-    assert row["gyro_over_review"] == 2 and row["accel_sat"] == 1 and row["gyro_norm_max_dps"] == pytest.approx(1120, abs=1)
-    assert res["C1"]["result"] == "PASS"     # R1은 통과 조건이 아니다
+def _feed_all(data):
+    from s1.capture import Live
+    live = Live()
+    step = 4096
+    for i in range(0, len(data), step):
+        live.feed(data[i:i + step])
+    return live
+
+
+def test_capture_fw_check():
+    from s1.capture import fw_problems
+    assert fw_problems(_feed_all(synth(dur_s=3))) == []
+    old = fw_problems(_feed_all(synth(dur_s=3, old_fw=True)))
+    assert old and any("T1-0.1" in p for p in old)
+    other = fw_problems(_feed_all(synth(dur_s=3, sha=0x12345678)))
+    assert other and any("T1-0.2" in p for p in other)
+
+
+def test_capture_fw_check_waits_for_stat_lines():
+    from s1.capture import Live, fw_problems
+    data = synth(dur_s=3)
+    live = Live()
+    live.feed(data[:200])           # CFG·S1INIT까지만: S1STAT이 아직 없다
+    assert fw_problems(live) is None
+
+
+def test_capture_warns_on_imu_drop():
+    live = _feed_all(synth(dur_s=6, stat_drop=(3, 50)))
+    assert any("IMU 버림 +50" in w for w in live.warnings)
+
+
+def test_capture_summary_text_marks_layers():
+    data = synth(old_fw=True, gap=(3.0, 8.0))
+    rep = analyze.analyze_bytes(data, scene_down=(0.9, 1.1), scene_up="none")
+    entry = {"file": "x.bin", "purpose": ["crc1h"]}
+    le = checks.evaluate_log(checks.T1_ITEMS, entry, rep, DUR_MIN)
+    text = checks.render_log_text(le, 1)
+    assert "가장 아래 실패 층 0(기록·판)" in text and "← 아래 층 실패의 영향일 수 있음" in text
+
+
+def test_length_only_for_long_purposes():
+    rep = analyze.analyze_bytes(synth(dur_s=3))
+    le = checks.evaluate_log(checks.T1_ITEMS, {"file": "b.bin", "purpose": []}, rep, DUR_MIN)
+    rows = {r.item.id: r for r in le.rows}
+    assert rows["T1-0.6"].result == "해당 없음"
+    le = checks.evaluate_log(checks.T1_ITEMS, {"file": "b.bin", "purpose": ["seq1h"]}, rep, DUR_MIN)
+    assert {r.item.id: r for r in le.rows}["T1-0.6"].result == "FAIL"
+
+
+def test_item_ids_are_unique_and_layered():
+    ids = [i.id for i in checks.ITEMS]
+    assert len(ids) == len(set(ids))
+    for i in checks.ITEMS:
+        assert i.layer in checks.LAYERS[i.test]
+    # 시험 1 항목은 층 순서로 놓여 있다(층 표가 위로 쌓이게)
+    layers = [i.layer for i in checks.T1_ITEMS]
+    assert layers == sorted(layers)
+
+
+def test_verification_doc_matches_items():
+    """docs/verification.md와 checks.ITEMS가 같은 번호·이름을 쓴다. 문서에서 '로그 도구'로 적은 항목은 모두 코드에 있다."""
+    from pathlib import Path
+    doc = Path(__file__).resolve().parents[2] / "docs" / "verification.md"
+    if not doc.exists():
+        pytest.skip("docs/verification.md 없음")
+    text = doc.read_text(encoding="utf-8")
+    for it in checks.ITEMS:
+        assert f"| {it.id} | {it.title} |" in text, it.id
+    code_ids = {it.id for it in checks.ITEMS}
+    for line in text.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) >= 6 and cells[0][:2] in ("T1", "T2", "T3") and cells[-1].startswith("로그 도구"):
+            assert cells[0] in code_ids, cells[0]
+
+
+def test_fs_review(tmp_path):
+    _, items, _, _ = run_report(tmp_path, [(synth(fast_gyro_at=(500, 501), accel_sat_at=(900,)), CELL)])
+    v = items["T2-2.4"]["values"][0]["value"]
+    assert v.startswith("재검토 필요") and "넘는 표본 2" in v and "가속도 포화 1" in v and "1120 dps" in v
+    assert items["T1-0.3"]["result"] == "PASS"     # 풀스케일 반증은 판정 항목이 아니다
 
 
 def test_fs_review_clean(tmp_path):
-    res, _ = run_report(tmp_path, [(synth(), CELL)])
-    assert res["R1"]["result"] == "해당 없음"
+    _, items, _, _ = run_report(tmp_path, [(synth(), CELL)])
+    assert not items["T2-2.4"]["values"][0]["value"].startswith("재검토 필요")
 
 
 def test_tof_duplicate_reads_and_stretched_period():
@@ -224,6 +396,11 @@ def test_tof_duplicate_reads_and_stretched_period():
     assert b.tof["rate_unique_hz"] == pytest.approx(1e6 / 90_000, rel=1e-3)
     assert b.tof["rate_hz"] > 1.9 * b.tof["rate_unique_hz"]
     assert b.tof["rate_cfg_hz"] == P.TOF_RATE_SI
+
+
+def test_tof_duplicate_fails_item(tmp_path):
+    _, items, _, _ = run_report(tmp_path, [(synth(tof_period_us=90_000, tof_dup=True), BENCH)], test="1")
+    assert items["T1-1.14"]["result"] == "FAIL"
 
 
 def test_tof_clean_has_no_duplicates():

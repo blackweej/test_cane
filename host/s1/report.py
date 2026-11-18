@@ -125,6 +125,9 @@ def judge_c2(entries, reps, dur_min) -> Verdict:
                        "scene": c.scene, "false_echo_suspect": c.false_echo_suspect, "missing_echo": c.missing_echo,
                        "r_median_m": c.r_median_m}
         row["frame"] = b.us_frame
+        row["tof_ref"] = {"rate_cfg_hz": b.tof.get("rate_cfg_hz"), "period_ms_median": b.tof.get("period_ms_median"),
+                          "rate_unique_hz": round(b.tof.get("rate_unique_hz") or 0.0, 2),
+                          "dup_frames": b.tof.get("dup_frames")}
         row["us_overrun"] = b.stat.get("us_ovr")
         row["us_restart"] = b.stat.get("us_rst")
         if not ok_len or not rate_ok:
@@ -142,6 +145,8 @@ def judge_c2(entries, reps, dur_min) -> Verdict:
         "가짜 에코: 정지 장면의 채널별 기준(표적 거리 범위 또는 'none')을 capture --scene-down/--scene-up으로 주어야 판정한다. "
         "기준 밖의 유효 거리 = 가짜 에코 의심. 기준이 없으면 판정 불가(원문에 판정 규칙이 없어 지어내지 않는다).",
         "us_overrun·us_restart가 0이 아니면 한 바퀴가 US.FRAME을 넘은 적이 있다(순차기가 첫 명령에 서 있지 않았다).",
+        "tof_ref는 판정에 쓰지 않는 참고값이다: 중복 판독을 뺀 ToF 주기(period_ms_median)가 설정 TOF.RATE(rate_cfg_hz)의 "
+        "주기와 다르면 TOF.RATE·TOF.INT_T를 다시 본다. dup_frames가 0이 아니면 같은 프레임을 두 번 읽은 것이다.",
     ]
     return v
 

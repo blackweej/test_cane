@@ -8,7 +8,9 @@
 
 void cfg_emit(uint64_t now_us);
 void stat_tick(uint64_t now_us);
-/* 부팅 때 한 번: 각 장치 초기화 결과 TEXT "S1INIT ..." */
+/* 부팅 때 한 번: 각 장치 초기화 결과를 보관하고 TEXT "S1INIT ..."를 낸다 */
 void stat_init_report(uint64_t now_us, int imu_ok, uint32_t whoami, int tof_ok, uint32_t tof_status, int us_ok);
+/* 보관한 초기화 결과를 다시 낸다(포트가 열릴 때. 부팅 때의 줄은 포트가 닫혀 있어 남지 않는다) */
+void stat_init_emit(uint64_t now_us);
 
 #endif

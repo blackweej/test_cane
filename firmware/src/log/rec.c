@@ -54,7 +54,19 @@ static int put_frame(uint64_t t_us, uint8_t kind, const uint8_t *payload, size_t
 #endif
 }
 
+/* 포트가 닫혀 있으면 1(넣지 않고 unconn만 센다). CANE_LOG=off에는 포트가 없다 */
+static int skip_unconnected(void) {
+#if CANE_LOG_USB
+    if (!s_connected) {
+        s_st.unconn++;
+        return 1;
+    }
+#endif
+    return 0;
+}
+
 int rec_put(uint64_t t_us, uint8_t kind, const uint8_t *payload, size_t len) {
+    if (skip_unconnected()) return 0;
     int ok = put_frame(t_us, kind, payload, len, 0);
     if (ok) s_st.other_put++;
     else s_st.other_drop++;
@@ -62,6 +74,7 @@ int rec_put(uint64_t t_us, uint8_t kind, const uint8_t *payload, size_t len) {
 }
 
 int rec_put_imu(uint64_t t_us, const uint8_t *payload, size_t len) {
+    if (skip_unconnected()) return 0;
     int ok = put_frame(t_us, LK_IMU, payload, len, REC_RESERVE);
     if (ok) s_st.imu_put++;
     else s_st.imu_drop++;
@@ -72,9 +85,14 @@ void rec_pump(void) {
 #if CANE_LOG_USB
     tud_task();
     int conn = tud_cdc_connected();
-    if (conn && !s_connected) {
-        s_connect_event = 1;
-        s_st.usb_connects++;
+    if (conn != s_connected) {
+        /* 열림·닫힘 모두: 보내지 못한 나머지를 버린다. 다음 연결의 기록은 그 연결 뒤의 레코드로만 시작한다 */
+        s_tail = s_head;
+        if (conn) {
+            s_connect_event = 1;
+            s_st.usb_connects++;
+            s_st.free_min = REC_BUF_LEN;
+        }
     }
     s_connected = (uint8_t)conn;
     if (!conn) return;

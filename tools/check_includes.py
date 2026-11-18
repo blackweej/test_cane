@@ -36,7 +36,8 @@ def strip_comments(src: str) -> str:
 def index_files(root: Path) -> dict[str, list[Path]]:
     idx: dict[str, list[Path]] = {}
     for p in root.rglob("*"):
-        if p.is_file() and p.suffix in (".c", ".h") and not any(d in p.parts for d in SKIP_DIRS):
+        # 상대 경로로 본다: 저장소가 build·third_party라는 폴더 아래에 있어도 검사가 비지 않게
+        if p.is_file() and p.suffix in (".c", ".h") and not any(d in p.relative_to(root).parts for d in SKIP_DIRS):
             idx.setdefault(p.name, []).append(p)
     return idx
 

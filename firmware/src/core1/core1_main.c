@@ -2,7 +2,7 @@
  *   1. 거리 사건: us_seq 끝난 바퀴 → dist_us·dist_usu US 레코드, ToF INT → TOF 레코드
  *   2. 코어0 IMU 로그 큐 → IMU 레코드(버퍼가 차면 먼저 버림)
  *   3. 버튼, UART 수신, 킵얼라이브
- *   4. CFG(포트가 열릴 때), 1 s 통계
+ *   4. 1 s 통계 (CFG·S1INIT는 포트가 열릴 때 바퀴 맨 앞에서)
  *   5. USB 처리(tud_task)와 로그 송신
  * 초기화 순서: 전원 스위치 → ToF(펌웨어 적재, 수백 ms) → USB 연결 → 초음파 순차 발사 시작 → 코어0에 준비 알림.
  *   USB를 ToF 다음에 붙이는 이유: ULD init 동안 tud_task를 못 불러 열거가 실패하지 않게. */
@@ -56,6 +56,11 @@ void core1_main(void) {
     us_frame_t f;
     for (;;) {
         now = time_us_64();
+        /* 포트가 새로 열리면 그 기록의 첫 레코드가 CFG·S1INIT가 되게 다른 레코드보다 먼저 낸다 */
+        if (rec_take_connect_event()) {
+            cfg_emit(now);
+            stat_init_emit(now);
+        }
         while (us_seq_poll(&f)) {
             dist_us_log(&f);
             dist_usu_log(&f);
@@ -65,7 +70,6 @@ void core1_main(void) {
         button_poll(now);
         uart_in_poll(now);
         pwr_sw_tick(now);
-        if (rec_take_connect_event()) cfg_emit(now);
         stat_tick(now);
         rec_pump();
     }

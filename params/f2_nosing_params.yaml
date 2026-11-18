@@ -12,10 +12,10 @@
 # 상태: design(설계 가정), sim(시뮬레이션으로 고름), proposed(제안), measured(실측), verify(데이터시트·실측 확인 필요)
 
 meta:
-  params_version: 5   # 2 = NOS.OVERLAP 시작값 0.3 (2026-11-03). 3 = NOS.MEAS_RANGE, meta.unit_si 추가. 4 = v0.1 §3.4 키(NOS.PEAK_GAP, NOS.PROFILE.sigma, NOS.TUKEY_C, NOS.MAD_SCALE, NOS.IRLS_MAX). 5 = nosing_sim.py의 표면 상수(NOS.LIP, NOS.TAIL, NOS.VIS_TOL) (2026-11-05)
+  params_version: 6   # 2 = NOS.OVERLAP 시작값 0.3 (2026-11-03). 3 = NOS.MEAS_RANGE, meta.unit_si 추가. 4 = v0.1 §3.4 키(NOS.PEAK_GAP, NOS.PROFILE.sigma, NOS.TUKEY_C, NOS.MAD_SCALE, NOS.IRLS_MAX). 5 = nosing_sim.py의 표면 상수(NOS.LIP, NOS.TAIL, NOS.VIS_TOL) (2026-11-05). 6 = 촬영 키 CAP.* (2026-11-17, 실측 영상 시험 선행)
   source_doc: "최종 설계 문서 v3 §11.3"
   status_codes: [design, sim, proposed, measured, verify]
-  unit_si: {mm: 0.001}   # 로더가 SI로 바꿀 때 쓰는 배율. Pi 코드에 숫자를 두지 않기 위해 여기에 둔다(I16). deg는 math.radians
+  unit_si: {mm: 0.001, ms: 0.001, us: 0.000001, ns: 0.000000001}   # 로더가 SI로 바꿀 때 쓰는 배율. Pi 코드에 숫자를 두지 않기 위해 여기에 둔다(I16). deg는 math.radians
 
 keys:
   # ── 카메라 기하 (v3 §2.4, §3.5, §5.2.6) ──
@@ -27,6 +27,19 @@ keys:
   CAM.VFOV:      {v: 48.8, unit: deg, status: verify, how: "IMX219 Camera Module 2 화각"}
   CAM.F_PX:      {v: 2714, unit: px, status: verify, how: "내부 보정", note: "전체 해상도. 3.04 mm / 1.12 µm. 2×2 비닝에서는 절반. v2의 2720은 화각 역산값"}
   CAM.D_TARGET:  {v: 1.0, unit: m, status: design, note: "세운 위치에서 첫 노징까지 수평거리 목표"}
+
+  # ── 촬영 (명세 §11 capture.py, v3 §3.5·§11.2) ── 2026-11-17 추가, 모두 new
+  # mirror: registry 인 키는 params/registry.yaml(Pico)과 같은 값이어야 한다. check_nosing_params가 대조한다(2026-11-17 사용자 결정).
+  CAP.SEQ:       {v: "A1-B-A2", unit: none, status: design, new: true, mirror: registry, origin: "registry CAP.SEQ (M12에서 결정)"}
+  CAP.EXPO_LOCK: {v: true, unit: bool, status: design, new: true, mirror: registry, origin: "registry CAP.EXPO_LOCK"}
+  CAP.EXP_MAX:   {v: 10, unit: ms, status: proposed, new: true, mirror: registry, origin: "registry CAP.EXP_MAX"}
+  CAP.RES:       {v: {w: 3280, h: 2464}, unit: px, status: verify, new: true, how: "IMX219 데이터시트·picamera2 sensor_modes", origin: "명세 §11 '전체 해상도', CAM.F_PX 주석(3.04 mm / 1.12 µm)"}
+  CAP.MUX_I2C:   {v: {bus: 1, addr: 112, reg: 0}, unit: none, status: verify, new: true, how: "Pi에서 i2cdetect", origin: "Arducam RaspberryPi 저장소 Multi_Camera_Adapter_V2.2_python/AdapterTestDemo.py(커밋 34e9637): i2cset -y 1 0x70 0x00. 같은 폴더 previewOpencv.py는 버스 10을 쓴다. addr 112 = 0x70"}
+  CAP.MUX_GPIO:  {v: {sel0: 4, sel1: 17, sel2: 18}, unit: bcm, status: verify, new: true, origin: "같은 예제의 BOARD 7·11·12 = BCM 4·17·18 (명세 §9.2 'GPIO4·17·18')"}
+  CAP.MUX_CH_U:  {v: {i2c: 4, sel0: 0, sel1: 0, sel2: 1}, unit: none, status: design, new: true, note: "위 카메라 = 어댑터 A 포트. 예제의 A: i2c 0x04, 핀 (0, 0, 1)"}
+  CAP.MUX_CH_L:  {v: {i2c: 5, sel0: 1, sel1: 0, sel2: 1}, unit: none, status: design, new: true, note: "아래 카메라 = 어댑터 B 포트. 예제의 B: i2c 0x05, 핀 (1, 0, 1)"}
+  CAP.SETTLE:    {v: {init: 0.5, select: 0.02, warmup: 2.0}, unit: s, status: verify, new: true, how: M12, origin: "previewOpencv.py: 채널 초기화 뒤 0.5 s, 시작 뒤 2 s, 핀만 바꾼 뒤 0.02 s"}
+  CAP.DISCARD:   {v: 1, unit: frames, status: verify, new: true, how: M12, origin: "previewOpencv.py가 핀 전환 뒤 capture_array를 두 번 부르고 둘째 것을 쓴다"}
 
   # ── 영상 단계 (v3 §5.2.3 나) ──
   NOS.BINNING:        {v: 2, unit: factor, status: design, note: "에지 검출은 2×2 비닝(1640×1232), 정밀화는 전체 해상도"}

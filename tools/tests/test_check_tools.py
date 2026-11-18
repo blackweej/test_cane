@@ -24,6 +24,16 @@ def test_i7_direct_include_fails():
     assert check_includes.main(["--root", str(FIX / "i7_direct")]) == 1
 
 
+def test_i7_checks_tree_under_a_dir_named_build(tmp_path):
+    """건너뛰는 폴더 이름은 --root 아래에서만 본다. 저장소가 build라는 폴더 아래에 있으면 검사가 비어 통과하던 결함의 시험."""
+    import shutil
+    root = tmp_path / "build" / "third_party" / "i7_direct"
+    shutil.copytree(FIX / "i7_direct", root)
+    checked, v = check_includes.find_violations(root)
+    assert checked and len(v) == 1
+    assert check_includes.main(["--root", str(root)]) == 1
+
+
 def test_i7_transitive_include_fails():
     _, v = check_includes.find_violations(FIX / "i7_transitive")
     assert len(v) == 1 and v[0][1] == ["f2_pipe.c", "helper.h", "ble_svc.h"]
@@ -211,6 +221,18 @@ def test_null_value_and_missing_unit_rejected(tmp_path):
     import pytest
     with pytest.raises(ValueError):
         check_nosing_params.load_params(y)
+
+
+def test_mirror_mismatch_rejected(tmp_path):
+    """Pico와 함께 쓰는 촬영 키(mirror: registry)가 registry.yaml과 다르면 실패한다(2026-11-17 사용자 결정)."""
+    src = (ROOT / "params" / "f2_nosing_params.yaml").read_text(encoding="utf-8")
+    assert "CAP.EXP_MAX:   {v: 10," in src
+    y = tmp_path / "p.yaml"
+    y.write_text(src.replace("CAP.EXP_MAX:   {v: 10,", "CAP.EXP_MAX:   {v: 12,"), encoding="utf-8")
+    assert check_nosing_params.main(["--params", str(y)]) == 1
+    errs = check_nosing_params.check_mirrors(check_nosing_params.load_file(y),
+                                             check_nosing_params.load_file(ROOT / "params" / "registry.yaml"))
+    assert len(errs) == 1 and "CAP.EXP_MAX" in errs[0]
 
 
 def test_deleting_a_key_breaks_service_start(tmp_path):

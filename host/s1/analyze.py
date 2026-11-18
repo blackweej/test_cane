@@ -7,7 +7,8 @@
   - 연속성: 부팅 경계(레코드 시각이 뒤로 감), 부팅 길이, 레코드 사이 최대 공백, CFG의 재부팅 원인
   - IMU: 레코드 수·율, 칩 타임스탬프로 추정한 빠진 표본, DEN 표시 수, 펌웨어 계수기(S1STAT: 로그 버림·큐 버림·FIFO 넘침·I12 위반)
   - 초음파(채널마다): 핑 수, 평균 율, 1 s 창 최저 율, 핑 사이 최대 간격, 상태 비트 수, 바퀴 주기, 장면 기준이 있으면 가짜 에코 의심 수
-  - ToF: 프레임 수(반 프레임 둘이 다 온 것), 1 s 창 최저 율, 판독 시간, 유효 상태 비율(TOF.VALID_STATUS 임시값)
+  - ToF: 프레임 수(반 프레임 둘이 다 온 것), 1 s 창 최저 율, 판독 시간, 유효 상태 비율(TOF.VALID_STATUS 임시값),
+    앞 프레임과 내용이 같은 프레임 수(같은 프레임을 두 번 읽음), 그것을 뺀 주기 중앙값과 설정 TOF.RATE
   - 시계 대응: DEN 표시 표본 ↔ 아래 초음파 트리거 시각(= DEN 펄스)으로 호스트에서 다시 맞춘 잔차(TIME.CLK_WIN 창)
 문턱은 레지스트리 생성 상수(cane_log.params)에서만 읽는다(CLAUDE.md 규칙 2).
 
@@ -239,12 +240,22 @@ def _tof(recs) -> dict:
     full = [(key, v) for key, v in halves.items() if 0 in v and 1 in v]
     out = {"half_records": len(recs), "frames": len(full), "incomplete": len(halves) - len(full),
            "rate_hz": 0.0, "rate_min_window_hz": 0.0, "read_ms_max": None, "read_ms_p99": None,
-           "int_to_read_ms_p99": None, "valid_zone_share": None}
+           "int_to_read_ms_p99": None, "valid_zone_share": None,
+           "dup_frames": 0, "period_ms_median": None, "rate_unique_hz": 0.0, "rate_cfg_hz": P.TOF_RATE_SI}
     if not full:
         return out
-    t = np.array(sorted(key[1] for key, _ in full), dtype=np.int64)
+    full.sort(key=lambda kv: kv[0][1])
+    t = np.array([key[1] for key, _ in full], dtype=np.int64)
     out["rate_hz"] = _rate(t)
     out["rate_min_window_hz"] = _min_window_rate(t)
+    # 같은 프레임을 두 번 읽으면(S1 기동 2026-11-17: INT 내림 엣지가 프레임당 둘) 64존의 거리·sigma·상태가 앞 프레임과 똑같다.
+    # 그런 프레임을 뺀 주기가 센서의 실제 주기다. 설정 TOF.RATE(rate_cfg_hz)와 다르면 ULD가 주기를 늘린 것이다.
+    same = np.array([False] + [a[1][0][2] == b[1][0][2] and a[1][1][2] == b[1][1][2] for a, b in zip(full, full[1:])])
+    out["dup_frames"] = int(np.sum(same))
+    tu = t[~same]
+    out["rate_unique_hz"] = _rate(tu)
+    if len(tu) > 1:
+        out["period_ms_median"] = float(np.median(np.diff(tu))) / 1000.0
     rd = np.array([v[0][1] - v[0][0] for _, v in full], dtype=np.float64) / 1000.0
     lat = np.array([v[0][0] - key[1] for key, v in full], dtype=np.float64) / 1000.0
     out["read_ms_max"] = float(np.max(rd))

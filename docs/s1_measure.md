@@ -37,7 +37,8 @@ python -m s1.capture --port COM5 --purpose v0 --scene sidewalk --power usb --vbu
 ```
 
 - 로그는 `data/s1/`에 그대로 쓰이고 `data/s1/manifest.json`에 한 줄씩 더해진다.
-- 포트를 열면 펌웨어가 CFG를 다시 낸다. 펌웨어를 켠 뒤 언제 붙여도 형식 버전을 받는다.
+- 포트를 열면 펌웨어가 CFG와 S1INIT를 다시 낸다. 펌웨어를 켠 뒤 언제 붙여도 형식 버전을 받는다.
+- 포트가 닫혀 있던 동안의 레코드는 남지 않는다. 기록은 포트를 연 순간부터 시작하고, 그 전에 넣지 않은 수는 S1STAT `unconn`에 있다. 2026-11-17 이전 펌웨어는 부팅 직후의 묵은 버퍼를 먼저 내보내 공백·주기 판정(C2, C4)을 깨뜨렸다. 그 펌웨어로 받은 기록은 판정에 쓰지 않는다.
 - **가짜 에코 판정에는 장면 기준이 필요하다.** `--scene-down`/`--scene-up`에 정지 장면에서 그 채널이 봐야 할 거리 범위(m) 또는 `none`(표적 없음)을 준다.
   기준 밖의 유효 거리를 "가짜 에코 의심"으로 센다. 기준이 없으면 리포트가 "판정 불가"로 둔다. 원문에 다른 판정 규칙이 없어서다.
 - **셀 시험에서 VBUS를 끊는 이유:** VBUS가 이어져 있으면 노트북이 Pico를 먹여 셀 출력이 꺼져도 리셋되지 않는다(명세 §10.3).
@@ -58,5 +59,5 @@ python -m s1.report --manifest ../data/s1/manifest.json --out ../results/s1/S1_r
 - **DEN(S0 M7-0):** analyze의 `imu.den_rising` ÷ `us.down.pings`가 1에 가까워야 DEN이 FIFO에 남는 것이다. 0이면 배선(GP11 → 칩 INT2)부터 본다. 그래도 0이면 ADR-004 후퇴안이다. 움직이는 표적에서 `clock.rms_us_max`가 커지면 표시가 펄스 내림 뒤에 찍히는 것이다(`docs/s1_bringup.md`).
   `clock.rms_us_max`·`max_us_max`를 TIME.CLK_RESID(0.5·2.0 ms)와 비교한다.
 - **S1STAT 계수기:** `us_ovr`·`us_rst`(바퀴가 US.FRAME을 넘음), `gap_viol`(I12), `fifo_ovr`, `int_miss`, `tof_poll`(INT 없이 읽은 프레임), `assert`.
-- **ToF:** `tof.read_ms_max`(TOF.READ_T 20 ms 가정), `valid_zone_share`(TOF.VALID_STATUS 임시값 5·9 기준).
+- **ToF:** `tof.read_ms_max`(TOF.READ_T 20 ms 가정), `valid_zone_share`(TOF.VALID_STATUS 임시값 5·9 기준), `dup_frames`(같은 프레임을 두 번 읽은 수, 0이어야 한다), `period_ms_median`과 `rate_cfg_hz`(실제 주기와 설정 TOF.RATE. 첫 기동 실측은 90 ms로 설정 15 Hz와 다르다, `docs/s1_bringup.md` §5).
 - **위 초음파 무에코 유지 시간(M11):** 앞이 빈 장면에서 `up.fall_timeout`이 거의 모든 핑이면 HC-SR04P가 USU.NOECHO_HOLD(임시 38 ms)보다 오래 핀을 붙잡는다는 뜻이다.

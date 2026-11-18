@@ -99,11 +99,25 @@ static void text(uint64_t t, const char *s, int n) {
     rec_put(t, LK_TEXT, (const uint8_t *)s, (size_t)n);
 }
 
-void stat_init_report(uint64_t now_us, int imu_ok, uint32_t whoami, int tof_ok, uint32_t tof_status, int us_ok) {
+static struct {
+    int imu_ok, tof_ok, us_ok;
+    uint32_t whoami, tof_status;
+} s_init;
+
+void stat_init_emit(uint64_t now_us) {
     char s[TEXT_MAX + 1];
-    int n = snprintf(s, sizeof s, "S1INIT imu=%d whoami=0x%02lx tof=%d tof_st=%lu us=%d", imu_ok,
-                     (unsigned long)whoami, tof_ok, (unsigned long)tof_status, us_ok);
+    int n = snprintf(s, sizeof s, "S1INIT imu=%d whoami=0x%02lx tof=%d tof_st=%lu us=%d", s_init.imu_ok,
+                     (unsigned long)s_init.whoami, s_init.tof_ok, (unsigned long)s_init.tof_status, s_init.us_ok);
     text(now_us, s, n);
+}
+
+void stat_init_report(uint64_t now_us, int imu_ok, uint32_t whoami, int tof_ok, uint32_t tof_status, int us_ok) {
+    s_init.imu_ok = imu_ok;
+    s_init.tof_ok = tof_ok;
+    s_init.us_ok = us_ok;
+    s_init.whoami = whoami;
+    s_init.tof_status = tof_status;
+    stat_init_emit(now_us);
     s_next_stat = now_us + (uint64_t)P_SYS_LOG_STATS_T_US;
 }
 
@@ -145,9 +159,11 @@ void stat_tick(uint64_t now_us) {
                  (unsigned long)u.restarts, (unsigned long)u.den_q_full, (unsigned long)pw.keepalive_pulses,
                  (unsigned long)ui.bytes, (unsigned long)ui.frames);
     text(now_us, s, n);
-    /* ToF는 셋째 줄: 줄 b가 긴 기록에서 255 B를 넘어 끝이 잘린다 */
-    n = snprintf(s, sizeof s, "S1STAT c tof=%lu tof_int=%lu tof_poll=%lu tof_err=%lu tof_rd_max=%lu tof_dup=%lu",
+    /* ToF는 셋째 줄: 줄 b가 긴 기록에서 255 B를 넘어 끝이 잘린다. unconn(포트가 닫혀 넣지 않은 레코드)도 줄 a가 차서 여기 둔다 */
+    n = snprintf(s, sizeof s,
+                 "S1STAT c tof=%lu tof_int=%lu tof_poll=%lu tof_err=%lu tof_rd_max=%lu tof_dup=%lu unconn=%lu",
                  (unsigned long)t.frames, (unsigned long)t.int_frames, (unsigned long)t.poll_frames,
-                 (unsigned long)t.read_errors, (unsigned long)t.read_us_max, (unsigned long)t.int_dup);
+                 (unsigned long)t.read_errors, (unsigned long)t.read_us_max, (unsigned long)t.int_dup,
+                 (unsigned long)r.unconn);
     text(now_us, s, n);
 }

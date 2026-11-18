@@ -14,7 +14,7 @@ DUR_MIN = 10.0
 
 
 def synth(dur_s=DUR_S, t_boot=1_000_000, down_r=1.0, up_r=None, false_up_at=(), drop_down=(), drop_imu=(),
-          corrupt_at=None, seed=1, fast_gyro_at=(), accel_sat_at=()):
+          corrupt_at=None, seed=1, fast_gyro_at=(), accel_sat_at=(), tof_period_us=None, tof_dup=False):
     rng = np.random.default_rng(seed)
     recs = []
     f = k.encode_record_frame
@@ -58,11 +58,15 @@ def synth(dur_s=DUR_S, t_boot=1_000_000, down_r=1.0, up_r=None, false_up_at=(), 
         recs.append((t_read, f(t_read, k.K_IMU, k.encode_imu_payload((1, 2, gz), (0, 0, az), int(ts[i]),
                                                                        k.IMU_FLAG_DEN if i in den_idx else 0))))
     # ToF
-    for j, ti in enumerate(np.arange(t_boot, t_boot + int(dur_s * 1e6), int(1e6 / P.TOF_RATE))):
-        ti = int(ti)
-        zones = [(1500, 10, 5)] * 32
-        for h in (0, 1):
-            recs.append((ti, f(ti, k.K_TOF, k.encode_tof_payload(j & 0xFFFF, h, ti + 300, ti + 6300, zones))))
+    # 프레임마다 거리가 달라지게 한다(실기에서도 잡음 때문에 이웃 프레임이 똑같지 않다). tof_dup이면 같은 프레임을
+    # 99 µs 뒤에 한 번 더 싣는다(INT 내림 엣지가 둘 잡혀 두 번 읽은 경우)
+    seq = 0
+    for j, ti in enumerate(np.arange(t_boot, t_boot + int(dur_s * 1e6), tof_period_us or int(1e6 / P.TOF_RATE))):
+        zones = [(1500 + j % 7, 10, 5)] * 32
+        for tr in ([int(ti), int(ti) + 99] if tof_dup else [int(ti)]):
+            for h in (0, 1):
+                recs.append((tr, f(tr, k.K_TOF, k.encode_tof_payload(seq & 0xFFFF, h, tr + 300, tr + 6300, zones))))
+            seq += 1
     # 1 s 통계
     for s in range(1, int(dur_s)):
         t = t_boot + s * 1_000_000
@@ -208,3 +212,21 @@ def test_fs_review_r1(tmp_path):
 def test_fs_review_clean(tmp_path):
     res, _ = run_report(tmp_path, [(synth(), CELL)])
     assert res["R1"]["result"] == "해당 없음"
+
+
+def test_tof_duplicate_reads_and_stretched_period():
+    """같은 프레임을 두 번 읽은 기록: rate_hz는 두 배로 보이지만 중복을 뺀 주기가 센서의 실제 주기다.
+    2026-11-17 실기 10분 기록의 모양(설정 15 Hz, 실제 90 ms, 프레임마다 두 번 판독)이다."""
+    b = analyze.analyze_bytes(synth(tof_period_us=90_000, tof_dup=True)).longest
+    n = b.tof["frames"]
+    assert b.tof["dup_frames"] == n // 2
+    assert b.tof["period_ms_median"] == pytest.approx(90.0)
+    assert b.tof["rate_unique_hz"] == pytest.approx(1e6 / 90_000, rel=1e-3)
+    assert b.tof["rate_hz"] > 1.9 * b.tof["rate_unique_hz"]
+    assert b.tof["rate_cfg_hz"] == P.TOF_RATE_SI
+
+
+def test_tof_clean_has_no_duplicates():
+    b = analyze.analyze_bytes(synth()).longest
+    assert b.tof["dup_frames"] == 0
+    assert b.tof["period_ms_median"] == pytest.approx(1000.0 / P.TOF_RATE, abs=0.01)

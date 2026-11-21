@@ -217,3 +217,25 @@ python -m s1.report --manifest ../data/s1/manifest.json --out ../results/s1/repo
 - **가짜 에코 의심 2건(T1-2.8).** 원인을 아직 모른다. 시험자 기록과 대조할 것.
   - 위 271.26 s, 2.348 m 1회. 같은 때 ToF 여러 존이 2.2–2.3 m 면을 보고 있었다.
   - 아래 1682.10 s, 0.877 m 1회. 직전 위 발사는 86 ms 전이라 겹침이 아니다.
+
+## 9. 세션 3 벤치: Pi 전원·측정 연동 (T1-1.22 Pi, T1-3.3·3.4, T1-4.10–4.12)
+
+실기 미검증. 펌웨어 판 13(세션 3) 이상이어야 로그 도구가 판정한다.
+
+**Pi 없이(타임아웃 경로 T1-4.12).** PC + 3.3 V USB-UART 어댑터를 Pi 자리에 둔다: TX → GP1, RX → GP0, GND, DTR → GP14(살아있음),
+RTS → GP15(촬영 펄스). FTDI·CH340의 DTR·RTS는 "켬"이 낮음이라 `host/pisim.py`의 기본이 반전이다(어댑터마다 VERIFY).
+
+```bash
+cd host
+python -m s1.capture --port COM5 --purpose tmo --scene indoor --power usb --vbus connected --minutes 10   # 기록(창 하나)
+python -m pisim --port COM7 --mode no_result                                                        # 창 둘: 흉내
+```
+
+흉내를 띄운 뒤 Pico 버튼을 짧게 눌러 측정을 시작한다. 흉내는 첫 CAPTURE_REQ까지 1 s마다 READY를 다시 보낸다(Pico는 BOOT일 때만 받는다).
+방식마다 한 번씩: `normal`, `no_ready`, `no_alive`, `no_pulse`, `no_result`, `no_ack`, `fail`, `status=1` … `status=7`, `halt_hang`.
+기대: 모든 측정이 상한 안에 끝나고 F2_STATUS 실패 사유가 남는다(`no_ready`·`no_alive`는 0x83, 그다음 `PI.FAULT_RETRY` 뒤 재기동,
+두 번째 실패면 FAULT 0x05). `halt_hang`은 측정 뒤 `PI.IDLE_HALT`(정지) 지나 HALT, `PI.HALT_TIMEOUT` 뒤 강제 차단(EVT 9 인자 −1).
+
+**Pi와(T1-4.11·4.10·3.3).** `pi/system/README.md`대로 Pi를 설치하고 배선한다. 계단 사진 대신 지그 앞에서 측정 버튼을 누른다.
+목적 `meas`로 10번 이상, 그중 몇 번은 목적 `i17`로 측정 중에 앱에서 목표 방위를 바꾼다(포인터 요청이 측정 뒤 한 번만 나가야 한다).
+T1-3.4(강제 차단 100회)와 T1-3.2(버스 전압)는 측정이다.

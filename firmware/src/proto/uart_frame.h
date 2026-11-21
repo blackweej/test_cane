@@ -71,6 +71,25 @@ int capture_req_decode(const uint8_t *in, size_t len, capture_req_t *r);
 size_t poses_encode(uint8_t out[POSES_MAX_LEN], uint8_t req_id, const pose_t *p, uint8_t n);
 int poses_decode(const uint8_t *in, size_t len, uint8_t *req_id, pose_t p[POSES_N_MAX], uint8_t *n);
 
+/* 짧은 페이로드(§9.2): RETRY req_id u8, ABORT req_id u8 · 사유 u8, READY 소프트웨어 버전 u16 · calib_id u32 · 파라미터 파일 버전 u16,
+ * CAPTURE_DONE req_id u8, FAIL req_id u8 · 사유 u8. PING·PONG·HALT·ACK는 빈 페이로드.
+ * ABORT 사유 [제안, 세션 3]: 1 움직임, 2 흔들림(수용 실패), 3 시간 초과(algo/f3_meas.h F3M_AB_*). FAIL 사유 3 = 내부 오류. */
+#define RETRY_LEN 1
+#define ABORT_LEN 2
+#define READY_LEN 8
+#define CAPTURE_DONE_LEN 1
+#define FAIL_LEN 2
+enum { UART_FAIL_INTERNAL = 3 };
+typedef struct {
+    uint16_t sw_version;
+    uint32_t calib_id;
+    uint16_t params_version;
+} ready_t;
+size_t ready_encode(uint8_t out[READY_LEN], const ready_t *r);
+int ready_decode(const uint8_t *in, size_t len, ready_t *r);
+/* 반환 0 성공, <0 길이 오류 */
+int req_id_decode(const uint8_t *in, size_t len, size_t want, uint8_t *req_id, uint8_t *reason);
+
 /* I15: 상태 ≠ OK면 n = 0으로 단별 필드를 비운다. 반환: 페이로드 길이, 범위 오류면 0 */
 size_t result_encode(uint8_t out[RESULT_MAX_LEN], const result_t *r);
 /* I15: 상태 ≠ OK인데 n ≠ 0이면 거부 */

@@ -1,0 +1,15 @@
+# /boot/firmware/config.txt에 덧붙이는 줄 (명세 §9.2·§11, 최종 v3 §2.2). 모두 VERIFY(Pi 4 실기, T1-1.22 Pi·T1-3.4).
+#
+# UART: GPIO14(TXD)·15(RXD)를 Pico GP1·GP0에. 블루투스를 꺼 PL011을 /dev/serial0에(PI.UART_DEV).
+enable_uart=1
+dtoverlay=disable-bt
+#
+# 살아있음 GPIO24 → Pico GP14: 커널이 도는 동안 높음, poweroff 끝에 낮음(명세 §11 종료, PI.GPIO.alive).
+#   gpio-poweroff는 기본으로 종료 때 핀을 높이 올린다. active_low=1이면 평소 높음, 종료 끝에 낮음이 된다(오버레이 README의 해석).
+#   서비스 종료만으로 낮추지 않는다: Pico가 파일시스템 정리 전에 전원을 끊는다.
+#   VERIFY: Pi 4 펌웨어의 gpio-poweroff 극성·시점, 부팅 직후 핀이 높아지는 시각(READY 전이어도 된다. pi_power는 READY도 기다린다).
+dtoverlay=gpio-poweroff,gpiopin=24,active_low=1
+#
+# 촬영 펄스 GPIO23 → Pico GP15는 서비스가 gpiozero로 낸다(PI.GPIO.capture, PI.CAP_PULSE).
+# Arducam 어댑터 선택 GPIO4·17·18과 I²C1(CAP.MUX_*)은 위 핀과 겹치지 않는다.
+# 카메라: 명세 §11(IMX219 ×2, 어댑터 V2.2). camera_auto_detect=1 기본값으로 두되, 어댑터 예제의 dtoverlay=imx219가 필요한지 VERIFY.

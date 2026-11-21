@@ -4,25 +4,34 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "ble_svc.h"
 #include "core_shared.h"
 #include "dist_tof.h"
+#include "f1_nav.h"
+#include "f4_pipe.h"
+#include "haptic_patterns.h"
 #include "hardware/structs/powman.h"
 #include "hardware/watchdog.h"
 #include "log_frame.h"
+#include "mode_mgr.h"
+#include "out_arb.h"
 #include "params.h"
 #include "pwr_sw.h"
 #include "rec.h"
-#include "uart_in.h"
+#include "f3_coord.h"
+#include "pi_hw.h"
+#include "pi_power.h"
+#include "uart_link.h"
 #include "us_seq.h"
 
-#define FW_STAGE 1
-#define CODEBOOK_VERSION 0   /* VIB.CODEBOOK이 비어 있음 → 버전 0 (명세 §13 #37) */
+#define FW_STAGE 13   /* 펌웨어 판: 1 = S1 로그 빌드(판정 없음), 11–14 = 개발 세션 1–4 (docs/dev_sessions.md) */
 #define PI_PARAMS_VERSION 0  /* Pi READY 전 */
 #define TEXT_MAX LOG_PAYLOAD_MAX
 #define HEX_RADIX 16
 #define SHA32_HEX_CHARS 8
 #define PPB 1e9f   /* β → ppb, 단위 정의 */
 #define MILLI 1e3f
+#define US_PER_MS_U 1000u   /* 포인터 구간 누적 µs → ms */
 
 extern volatile uint32_t g_algo_assert_count;
 extern volatile int g_algo_assert_line;
@@ -74,12 +83,15 @@ static uint16_t build_opts(void) {
 #if CANE_VIB_CHECK
     b |= LOG_BUILD_VIB_CHECK;
 #endif
+#if CANE_LOG_WAIT_HOST
+    b |= LOG_BUILD_LOG_WAIT_HOST;
+#endif
     return b;
 }
 
 void cfg_emit(uint64_t now_us) {
     uint32_t raw = powman_hw->chip_reset;
-    log_cfg_t c = {(uint16_t)P_REGISTRY_VERSION, PI_PARAMS_VERSION, CODEBOOK_VERSION, build_opts(), FW_STAGE,
+    log_cfg_t c = {(uint16_t)P_REGISTRY_VERSION, PI_PARAMS_VERSION, hp_codebook_version(), build_opts(), FW_STAGE,
                    reboot_cause(raw), raw, sha32(), 0};
     const char *list = P_PROVISIONAL_LIST;
     size_t total = strlen(list);
@@ -100,18 +112,22 @@ static void text(uint64_t t, const char *s, int n) {
 }
 
 static struct {
-    int imu_ok, tof_ok, us_ok;
+    int imu_ok, tof_ok, us_ok, ptr_ok, ble_ok;
     uint32_t whoami, tof_status;
 } s_init;
 
 void stat_init_emit(uint64_t now_us) {
     char s[TEXT_MAX + 1];
-    int n = snprintf(s, sizeof s, "S1INIT imu=%d whoami=0x%02lx tof=%d tof_st=%lu us=%d", s_init.imu_ok,
-                     (unsigned long)s_init.whoami, s_init.tof_ok, (unsigned long)s_init.tof_status, s_init.us_ok);
+    int n = snprintf(s, sizeof s, "S1INIT imu=%d whoami=0x%02lx tof=%d tof_st=%lu us=%d ptr=%d ble=%d", s_init.imu_ok,
+                     (unsigned long)s_init.whoami, s_init.tof_ok, (unsigned long)s_init.tof_status, s_init.us_ok,
+                     s_init.ptr_ok, s_init.ble_ok);
     text(now_us, s, n);
 }
 
-void stat_init_report(uint64_t now_us, int imu_ok, uint32_t whoami, int tof_ok, uint32_t tof_status, int us_ok) {
+void stat_init_report(uint64_t now_us, int imu_ok, uint32_t whoami, int tof_ok, uint32_t tof_status, int us_ok, int ptr_ok,
+                      int ble_ok) {
+    s_init.ptr_ok = ptr_ok;
+    s_init.ble_ok = ble_ok;
     s_init.imu_ok = imu_ok;
     s_init.tof_ok = tof_ok;
     s_init.us_ok = us_ok;
@@ -130,12 +146,12 @@ void stat_tick(uint64_t now_us) {
     us_seq_stats_t u;
     dist_tof_stats_t t;
     pwr_sw_stats_t pw;
-    uart_in_stats_t ui;
+    uart_link_stats_t ui;
     rec_get_stats(&r);
     us_seq_get_stats(&u);
     dist_tof_get_stats(&t);
     pwr_sw_get_stats(&pw);
-    uart_in_get_stats(&ui);
+    uart_link_get_stats(&ui);
     char s[TEXT_MAX + 1];
     /* 세 줄로 나눈다(한 레코드 ≤ 255 B) */
     int n = snprintf(s, sizeof s,
@@ -157,7 +173,7 @@ void stat_tick(uint64_t now_us) {
                  (long)(c0->clk_beta * PPB), (long)(c0->odr_est_hz * MILLI), (unsigned long)c0->pose_seq,
                  (unsigned long)u.frames_started, (unsigned long)u.frames_done, (unsigned long)u.overruns,
                  (unsigned long)u.restarts, (unsigned long)u.den_q_full, (unsigned long)pw.keepalive_pulses,
-                 (unsigned long)ui.bytes, (unsigned long)ui.frames);
+                 (unsigned long)ui.rx_bytes, (unsigned long)ui.rx_frames);
     text(now_us, s, n);
     /* ToF는 셋째 줄: 줄 b가 긴 기록에서 255 B를 넘어 끝이 잘린다. unconn(포트가 닫혀 넣지 않은 레코드)도 줄 a가 차서 여기 둔다 */
     n = snprintf(s, sizeof s,
@@ -165,5 +181,66 @@ void stat_tick(uint64_t now_us) {
                  (unsigned long)t.frames, (unsigned long)t.int_frames, (unsigned long)t.poll_frames,
                  (unsigned long)t.read_errors, (unsigned long)t.read_us_max, (unsigned long)t.int_dup,
                  (unsigned long)r.unconn);
+    text(now_us, s, n);
+    /* 넷째 줄(세션 1): 거리 사건 처리(§3.3)와 코어0 정지·반환점. 폐기율 = al_drop / (ev_us + ev_usu + ev_tof) (T1 층 2) */
+    f4_pipe_stats_t f;
+    f4_pipe_get_stats(&f);
+    n = snprintf(s, sizeof s,
+                 "S1STAT d ev_us=%lu ev_usu=%lu ev_tof=%lu al_ok=%lu al_wait=%lu al_wait_max=%lu al_drop=%lu "
+                 "al_nopose=%lu pend_full=%lu ep_gap=%lu still=%lu bias_ok=%lu bias_rej=%lu realign=%lu turns=%lu "
+                 "c0q_full=%lu spans=%lu arb_drop=%lu mode=%d",
+                 (unsigned long)f.ev[0], (unsigned long)f.ev[1], (unsigned long)f.ev[2], (unsigned long)f.al_ok,
+                 (unsigned long)f.al_waited, (unsigned long)f.al_wait_max_us, (unsigned long)f.al_drop,
+                 (unsigned long)f.al_nopose, (unsigned long)f.pend_full, (unsigned long)f.epoch_gap,
+                 (unsigned long)c0->still_n, (unsigned long)c0->bias_accept, (unsigned long)c0->bias_reject,
+                 (unsigned long)c0->realign, (unsigned long)c0->turns, (unsigned long)c0->msg_q_full,
+                 (unsigned long)c0->act_spans, (unsigned long)out_arb_dropped(), mode_mgr_mode());
+    text(now_us, s, n);
+    /* 다섯째 줄(세션 2): BLE, F3, 포인터(T1-4.2–4.9, T2-4.5) */
+    ble_svc_stats_t b;
+    f1_nav_stats_t nv;
+    out_arb_ptr_stats_t pt;
+    ble_svc_get_stats(&b);
+    f1_nav_get_stats(&nv);
+    out_arb_ptr_stats(&pt);
+    n = snprintf(s, sizeof s,
+                 "S1STAT e ble_rdy=%u ble_conn=%u ble_enc=%u ble_mtu=%u ble_cn=%lu ble_rx=%lu ble_rxdrop=%lu ble_ev=%lu "
+                 "ble_evdrop=%lu ble_nfail=%lu pair_ok=%lu pair_no=%lu",
+                 b.ready, b.connected, b.encrypted, b.mtu, (unsigned long)b.connects, (unsigned long)b.rx,
+                 (unsigned long)b.rx_drop, (unsigned long)b.ev_sent, (unsigned long)b.ev_drop, (unsigned long)b.notify_fail,
+                 (unsigned long)b.pair_ok, (unsigned long)b.pair_declined);
+    text(now_us, s, n);
+    n = snprintf(s, sizeof s,
+                 "S1STAT f nav_rx=%lu nav_bad=%lu nav_miss=%lu nav_used=%lu nav_gated=%lu nav_st=%u ptr_req=%lu ptr_exec=%lu "
+                 "ptr_ref=%lu ptr_def=%lu ptr_slip=%lu ptr_stall=%lu ptr_encf=%lu ptr_on_ms=%lu end_ign=%lu",
+                 (unsigned long)nv.rx, (unsigned long)nv.rx_bad_len, (unsigned long)nv.missed, (unsigned long)nv.obs_used,
+                 (unsigned long)nv.obs_gated, nv.state, (unsigned long)pt.ptr_req, (unsigned long)pt.ptr_exec,
+                 (unsigned long)pt.ptr_refused, (unsigned long)pt.ptr_deferred, (unsigned long)pt.ptr_resend,
+                 (unsigned long)pt.ptr_stall, (unsigned long)pt.ptr_enc_fault, (unsigned long)(pt.ptr_on_us / US_PER_MS_U),
+                 (unsigned long)c0->act_end_ignored);
+    text(now_us, s, n);
+    /* 일곱째 줄(세션 3): Pi 전원·UART·F2 측정(T1-1.22 Pi, T1-3.3·3.4, T1-4.10–4.12) */
+    pi_power_stats_t pp;
+    f3_coord_stats_t fc;
+    pi_power_get_stats(&pp);
+    f3_coord_get_stats(&fc);
+    n = snprintf(s, sizeof s,
+                 "S1STAT g pi_st=%u pi_en=%u pi_lock=%u pi_boot=%lu pi_false=%lu pi_ready=%lu pi_halt=%lu pi_forced=%lu "
+                 "pi_fault=%lu pi_sw=%u pi_pver=%u pi_calib=%lu ul_rx=%lu ul_crc=%lu ul_junk=%lu ul_dup=%lu ul_tx=%lu "
+                 "ul_resend=%lu ul_fail=%lu ul_full=%lu",
+                 pp.state, pp.en, pp.locked, (unsigned long)pp.boots, (unsigned long)pp.false_boots,
+                 (unsigned long)pp.ready_n, (unsigned long)pp.halts, (unsigned long)pp.forced_off,
+                 (unsigned long)pp.faults, pp.sw_version, pp.params_version, (unsigned long)pp.calib_id,
+                 (unsigned long)ui.rx_frames, (unsigned long)ui.rx_crc, (unsigned long)ui.rx_junk,
+                 (unsigned long)ui.rx_dup, (unsigned long)ui.tx_frames, (unsigned long)ui.tx_resend,
+                 (unsigned long)ui.tx_fail, (unsigned long)ui.tx_full);
+    text(now_us, s, n);
+    n = snprintf(s, sizeof s,
+                 "S1STAT h f3_st=%u f3_start=%lu f3_ok=%lu f3_fail=%lu f3_retake=%lu f3_tmo=%lu f3_stale=%lu f3_pulse=%lu "
+                 "f3_extra=%lu f3_pdrop=%lu f3_link=%lu pulse_qdrop=%lu",
+                 fc.state, (unsigned long)fc.n_start, (unsigned long)fc.n_ok, (unsigned long)fc.n_fail,
+                 (unsigned long)fc.n_retake, (unsigned long)fc.n_timeout, (unsigned long)fc.n_stale,
+                 (unsigned long)fc.n_pulse, (unsigned long)fc.n_pulse_extra, (unsigned long)fc.n_pose_drop,
+                 (unsigned long)fc.n_link_fail, (unsigned long)pi_hw_pulse_dropped());
     text(now_us, s, n);
 }

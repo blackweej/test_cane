@@ -1,0 +1,7 @@
+# Pi 측정 서비스(pi/f2meas). 호스트 시험에서 쓴 버전을 적었다(2026-11-16의 .venv).
+# VERIFY: Pi OS Lite(Python 3.11, armv8)에 이 버전의 휠이 있는지, picamera2는 apt(python3-picamera2)로 넣는지 — S5에서 Pi 실기로 확인
+# capture.py(Pi에서만)는 picamera2와 gpiozero(apt python3-gpiozero로 추정, VERIFY)를 쓴다. 호스트 시험은 가짜 백엔드라 필요 없다
+numpy==2.4.6
+opencv-python-headless==5.0.0.93
+PyYAML==6.0.3
+pyserial==3.5

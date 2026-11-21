@@ -8,6 +8,11 @@
 
 #include <stdint.h>
 
+#if defined(CANE_HOST_REPLAY)
+/* 호스트 재생(host/replay): 시각은 로그 레코드에서 받으므로 fw_now_us는 쓰이지 않는다. 단일 스레드라 컴파일러 장벽이면 된다 */
+static inline uint64_t fw_now_us(void) { return 0u; }
+static inline void fw_dmb(void) { __asm__ volatile("" ::: "memory"); }
+#else
 #include "hardware/structs/timer.h"
 
 static inline __attribute__((always_inline)) uint64_t fw_now_us(void) {
@@ -24,5 +29,6 @@ static inline __attribute__((always_inline)) uint64_t fw_now_us(void) {
 
 /* 메모리 장벽 (명세 §3.2 "__dmb()"). SDK의 __dmb도 인라인 asm이지만 코어 간 공유 헤더는 SDK 함수에 기대지 않는다. */
 static inline __attribute__((always_inline)) void fw_dmb(void) { __asm volatile("dmb" ::: "memory"); }
+#endif
 
 #endif

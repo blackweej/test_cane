@@ -9,3 +9,6 @@ build/
 
 # 측정 원본 (CLAUDE.md 저장소 구조: data/ gitignore)
 data/
+
+# test_cane: 시험한 PC의 기록·결과(올릴 것은 tools/pack_results.py가 submissions/로 묶는다)
+results/

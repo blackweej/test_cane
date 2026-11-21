@@ -32,7 +32,11 @@ add_compile_options(-ffp-contract=off -fno-fast-math -fno-math-errno -Wall -Wext
 
 
 # ── algo: 순수 C11, pico-sdk 없음(규칙 13) ──
-add_library(cane_algo STATIC algo/mathx.c algo/quat.c algo/clockfit.c algo/us_decode.c algo/imu_fifo.c)
+add_library(cane_algo STATIC algo/mathx.c algo/quat.c algo/clockfit.c algo/us_decode.c algo/imu_fifo.c
+                      algo/classify.c algo/ground_est.c algo/f1_alarm.c algo/still.c algo/stopinit.c algo/sweep.c
+                      algo/tof_cols.c algo/f2_detect.c algo/arb_rules.c algo/mode_rules.c algo/theta_ctr.c
+                      algo/dist_pipe.c algo/act_span.c algo/f3_nav.c algo/ptr_map.c
+                      algo/f5_compare.c algo/pi_pwr.c algo/f3_meas.c)
 target_include_directories(cane_algo PUBLIC src/gen)
 target_include_directories(cane_algo PUBLIC algo)
 add_dependencies(cane_algo precheck)
@@ -50,7 +54,8 @@ add_library(cane_proto_off STATIC ${PROTO_SRC})
 target_include_directories(cane_proto_off PUBLIC src/proto src/gen)
 target_compile_definitions(cane_proto_off PUBLIC
   CANE_CONTRACT_NAV_OFF_ROUTE=0 CANE_CONTRACT_NAV_STATUS_SEQ_ECHO=0 CANE_CONTRACT_F1_CHANNEL_BITS=0
-  CANE_CONTRACT_F2_FAIL_CODES=0 CANE_CONTRACT_FAULT_USU_VIB=0 CANE_CONTRACT_HINT=0)
+  CANE_CONTRACT_F2_FAIL_CODES=0 CANE_CONTRACT_FAULT_USU_VIB=0 CANE_CONTRACT_HINT=0
+  CANE_CONTRACT_CODEBOOK_VERSION=0 CANE_CONTRACT_METRICS_EXT=0)
 target_link_libraries(cane_proto_off PUBLIC m)
 add_dependencies(cane_proto_off precheck)
 
@@ -86,6 +91,69 @@ add_executable(test_s1_algo test/test_s1_algo.c)
 target_link_libraries(test_s1_algo cane_algo m)
 add_test(NAME s1_algo COMMAND test_s1_algo)
 
+add_executable(test_ground_est test/test_ground_est.c)
+target_include_directories(test_ground_est PRIVATE algo src/gen)
+target_link_libraries(test_ground_est cane_algo m)
+add_test(NAME ground_est COMMAND test_ground_est)
+add_executable(test_f1_alarm test/test_f1_alarm.c)
+target_link_libraries(test_f1_alarm cane_algo m)
+add_test(NAME f1_alarm COMMAND test_f1_alarm)
+add_executable(test_align test/test_align.c src/core1/align.c src/shared/core_shared.c)
+target_include_directories(test_align PRIVATE src/core1 src/shared)
+target_compile_definitions(test_align PRIVATE CANE_HOST_REPLAY=1)
+target_link_libraries(test_align cane_algo m)
+add_test(NAME align_i4 COMMAND test_align)
+add_executable(test_dist_pipe test/test_dist_pipe.c)
+target_link_libraries(test_dist_pipe cane_algo m)
+add_test(NAME dist_pipe COMMAND test_dist_pipe)
+add_executable(test_core0_algo test/test_core0_algo.c)
+target_link_libraries(test_core0_algo cane_algo m)
+add_test(NAME core0_algo COMMAND test_core0_algo)
+add_executable(test_f2_detect test/test_f2_detect.c)
+target_link_libraries(test_f2_detect cane_algo m)
+add_test(NAME f2_detect COMMAND test_f2_detect)
+add_executable(test_arb_rules test/test_arb_rules.c)
+target_link_libraries(test_arb_rules cane_algo m)
+add_test(NAME arb_rules COMMAND test_arb_rules)
+add_executable(test_haptic_table test/test_haptic_table.c src/haptic/haptic_table.c)
+target_include_directories(test_haptic_table PRIVATE src/haptic src/drv)
+target_link_libraries(test_haptic_table cane_algo m)
+add_test(NAME haptic_table COMMAND test_haptic_table)
+add_executable(test_f3_nav test/test_f3_nav.c)
+target_link_libraries(test_f3_nav cane_algo m)
+add_test(NAME f3_nav COMMAND test_f3_nav)
+add_executable(test_ptr_map test/test_ptr_map.c)
+target_link_libraries(test_ptr_map cane_algo m)
+add_test(NAME ptr_map_act_span COMMAND test_ptr_map)
+add_executable(test_f3_meas test/test_f3_meas.c)
+target_link_libraries(test_f3_meas cane_algo m)
+add_test(NAME f3_meas_pi_pwr_unif COMMAND test_f3_meas)
+add_executable(test_mode_rules test/test_mode_rules.c)
+target_link_libraries(test_mode_rules cane_algo m)
+add_test(NAME mode_rules COMMAND test_mode_rules)
+add_executable(ge_vec test/ge_vec.c)
+target_link_libraries(ge_vec cane_algo m)
+add_test(NAME ground_est_c_and_python
+  COMMAND ${PY} tools/check_algo_ref.py --harness $<TARGET_FILE:ge_vec>
+  WORKING_DIRECTORY ${CANE_ROOT})
+
+# ── host/replay: 코어1 접착층(f4_pipe·f2_pipe·f1_nav·mode_mgr·fault_mgr·out_arb·haptic·uart_link·pi_power·f3_coord)을 소스 그대로 호스트에서(명세 §12.2) ──
+# 하드웨어에 닿는 함수만 host/replay/stubs.c가 바꾼다. fw_time.h는 CANE_HOST_REPLAY에서 레지스터 대신 호스트 판을 쓴다.
+set(REPLAY_DIR ${CANE_ROOT}/host/replay)
+add_library(cane_c1host STATIC
+  src/core1/f4_pipe.c src/core1/f2_pipe.c src/core1/f1_nav.c src/core1/mode_mgr.c src/core1/fault_mgr.c src/core1/out_arb.c
+  src/core1/uart_link.c src/core1/pi_power.c src/core1/f3_coord.c
+  src/haptic/haptic_patterns.c src/haptic/haptic_table.c src/shared/core_shared.c
+  ${REPLAY_DIR}/stubs.c ${REPLAY_DIR}/replay.c)
+target_include_directories(cane_c1host PUBLIC ${REPLAY_DIR} src/core1 src/shared src/haptic src/drv src/log)
+target_compile_definitions(cane_c1host PUBLIC CANE_HOST_REPLAY=1 CANE_LOG_DECISION=1)
+target_link_libraries(cane_c1host PUBLIC cane_algo cane_proto m)
+add_executable(cane_replay ${REPLAY_DIR}/replay_main.c)
+target_link_libraries(cane_replay cane_c1host)
+add_executable(test_replay ${REPLAY_DIR}/test_replay.c)
+target_link_libraries(test_replay cane_c1host)
+add_test(NAME replay_selftest COMMAND test_replay)
+
 add_executable(test_contract_off test/test_contract_off.c)
 target_link_libraries(test_contract_off cane_proto_off)
 add_test(NAME contract_macros_off COMMAND test_contract_off)
@@ -97,6 +165,7 @@ add_test(NAME i13_pins COMMAND ${PY} tools/check_pins.py --root firmware WORKING
 add_test(NAME math_usage COMMAND ${PY} tools/check_math_usage.py --root firmware WORKING_DIRECTORY ${CANE_ROOT})
 add_test(NAME nosing_params COMMAND ${PY} tools/check_nosing_params.py WORKING_DIRECTORY ${CANE_ROOT})
 add_test(NAME src_lists COMMAND ${PY} tools/check_src_lists.py --root firmware WORKING_DIRECTORY ${CANE_ROOT})
+add_test(NAME i9_i5_owners COMMAND ${PY} tools/check_owners.py --root firmware WORKING_DIRECTORY ${CANE_ROOT})
 
 # 깨뜨리는 시험: 위반 시험 자료에서 검사 도구가 위반을 찾아 종료 코드 1로 끝나야 한다.
 # WILL_FAIL은 도구가 예외로 죽어도 통과로 세므로 쓰지 않고 tools/expect_fail.py를 거친다. 메시지 내용은 tools/tests의 pytest가 본다.
@@ -110,3 +179,4 @@ add_test(NAME i13_breaks_outside_us_seq COMMAND ${PY} tools/expect_fail.py tools
 add_test(NAME key_refs_breaks COMMAND ${PY} tools/expect_fail.py tools/check_key_refs.py --root ${FIX}/keyref_bad WORKING_DIRECTORY ${CANE_ROOT})
 add_test(NAME pins_layout_breaks COMMAND ${PY} tools/expect_fail.py tools/check_pins.py --root ${FIX}/pins_bad WORKING_DIRECTORY ${CANE_ROOT})
 add_test(NAME i13_owner_allowed COMMAND ${PY} tools/check_pins.py --root ${FIX}/i13_owner WORKING_DIRECTORY ${CANE_ROOT})
+add_test(NAME i9_i5_breaks_outside_owner COMMAND ${PY} tools/expect_fail.py tools/check_owners.py --root ${FIX}/owners_bad WORKING_DIRECTORY ${CANE_ROOT})

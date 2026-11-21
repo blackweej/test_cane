@@ -79,6 +79,9 @@ int dist_tof_init(void) {
     return 1;
 }
 
+static dist_tof_frame_t s_frame;
+static uint8_t s_frame_new;
+
 static void read_frame(uint64_t t_rec) {
     uint64_t t0 = time_us_64();
     uint8_t st = vl53l8cx_get_ranging_data(&s_dev, &s_res);
@@ -103,7 +106,18 @@ static void read_frame(uint64_t t_rec) {
         }
         size_t n = log_tof_payload(p, s_seq, (uint8_t)half, t0, t1, z);
         rec_put(t_rec, LK_TOF, p, n);
+        for (int i = 0; i < LOG_TOF_ZONES_PER_HALF; i++) {   /* 판정 경로로 넘길 스냅샷(로그와 같은 값) */
+            int k = half * LOG_TOF_ZONES_PER_HALF + i;
+            s_frame.dist_mm[k] = z[i].dist_mm;
+            s_frame.sigma_mm[k] = z[i].sigma_mm;
+            s_frame.status[k] = z[i].status;
+        }
     }
+    s_frame.t_int = t_rec;
+    s_frame.t_read0 = t0;
+    s_frame.t_read1 = t1;
+    s_frame.seq = s_seq;
+    s_frame_new = 1;
     s_seq++;
 }
 
@@ -140,3 +154,10 @@ void dist_tof_poll(uint64_t now_us) {
 }
 
 void dist_tof_get_stats(dist_tof_stats_t *out) { *out = s_st; }
+
+int dist_tof_take_frame(dist_tof_frame_t *out) {
+    if (!s_frame_new) return 0;
+    *out = s_frame;
+    s_frame_new = 0;
+    return 1;
+}

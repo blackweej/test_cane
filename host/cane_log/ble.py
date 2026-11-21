@@ -169,3 +169,128 @@ def decode_f3_result(b: bytes) -> F3Result:
     if r.status != STATUS_OK and (r.direction, r.uniformity, r.level, r.n) != (0, 0, LEVEL_NONE, 0):
         raise DecodeError("상태 ≠ OK인데 나머지 필드가 비어 있지 않다")
     return r
+
+
+def encode_event_f2_preview(pico_ms: int, kind: int, edge_mm: int, depth_mm: int) -> bytes:
+    """0x10: 분류 u8 (1 상승, 2 하강, 3 낙차) · 가장자리 거리 mm u16 · 깊이 mm i16"""
+    return encode_event(EVT_F2_PREVIEW, pico_ms, struct.pack("<BHh", kind, edge_mm, depth_mm))
+
+
+def encode_event_mode(pico_ms: int, mode: int) -> bytes:
+    """0x40: 0 BOOT, 1 STOP, 2 WALK, 3 IDLE, 4 ARM, 5 MEAS"""
+    return encode_event(EVT_MODE, pico_ms, bytes([mode]))
+
+
+HINT_COLD, HINT_PAIR_WINDOW = 1, 2
+
+
+def encode_event_hint(pico_ms: int, hint: int) -> bytes:
+    """0x41 (CANE_CONTRACT_HINT 켬): 1 잠시 멈춰 주세요(COLD), 2 페어링 창 열림"""
+    return encode_event(EVT_HINT, pico_ms, bytes([hint]))
+
+
+# ───────────── TLV (config 0401, metrics 0203) ─────────────
+
+TLV_HEADER_LEN = 2
+
+
+def tlv_put(t: int, value: bytes) -> bytes:
+    if len(value) > 0xFF:
+        raise ValueError("TLV 값 > 255 B")
+    return bytes([t, len(value)]) + bytes(value)
+
+
+def tlv_items(b: bytes) -> list[tuple[int, bytes]]:
+    """TLV 열 → [(종류, 값)]. 길이가 넘치면 DecodeError"""
+    out, i = [], 0
+    while i < len(b):
+        if i + TLV_HEADER_LEN > len(b) or i + TLV_HEADER_LEN + b[i + 1] > len(b):
+            raise DecodeError("TLV 길이 넘침")
+        out.append((b[i], bytes(b[i + 2:i + 2 + b[i + 1]])))
+        i += TLV_HEADER_LEN + b[i + 1]
+    return out
+
+
+CFG_H0, CFG_POINTER, CFG_CODEBOOK, CFG_OVERRIDE = 0x01, 0x02, 0x03, 0x10
+CFG_OK, CFG_ERR_LEN, CFG_ERR_NOT_ALLOWED = 0, 1, 2
+
+
+def check_config(b: bytes) -> int:
+    """config 쓰기 검사(펌웨어 ble_config_check와 같은 규칙): 0x01 len 2, 0x02 len 1만 받는다.
+    0x03 읽기 전용, 0x10 재정의는 키 해시 정의가 없어([합의]) 거부, 모르는 종류 거부."""
+    i = 0
+    while i < len(b):
+        if i + TLV_HEADER_LEN > len(b) or i + TLV_HEADER_LEN + b[i + 1] > len(b):
+            return CFG_ERR_LEN
+        t, n = b[i], b[i + 1]
+        if t == CFG_H0:
+            if n != 2:
+                return CFG_ERR_LEN
+        elif t == CFG_POINTER:
+            if n != 1:
+                return CFG_ERR_LEN
+        else:
+            return CFG_ERR_NOT_ALLOWED
+        i += TLV_HEADER_LEN + n
+    return CFG_OK
+
+
+def encode_config(h0_mm: int, pointer_on: int, codebook_version: int) -> bytes:
+    """config read(펌웨어 ble_config_encode): h0_mm = 0이면 0x01 없음, 0x03은 CANE_CONTRACT_CODEBOOK_VERSION 켬"""
+    out = b""
+    if h0_mm:
+        out += tlv_put(CFG_H0, struct.pack("<H", h0_mm))
+    out += tlv_put(CFG_POINTER, bytes([1 if pointer_on else 0]))
+    out += tlv_put(CFG_CODEBOOK, struct.pack("<H", codebook_version))
+    return out
+
+
+MET_POSE_DROP, MET_CLK_RMS, MET_NORMAL, MET_F1, MET_F2_UNAVAIL, MET_PI_BOOT, MET_SERVO_DUTY = range(1, 8)
+MET_NAV_MISSED, MET_PTR_STALL, MET_PTR_SLIP, MET_USU_ECHO, MET_F2_STATUS, MET_RESETS = range(8, 14)
+MET_PI_POWER, MET_PTR_DEFER = 0x0E, 0x0F
+MET_F2_DIRS = (-1, 0, 1)
+MET_F2_STATES = STATUS_MAX + 1
+
+# metrics 필드 순서(펌웨어 ble_metrics_t, 시험 하네스 인자 순서와 같다)
+METRICS_FIELDS = ("pose_drop_pm", "clk_rms_us", "normal_us_pct", "normal_tof_pct", "f1_count", "f1_mean_ms",
+                  "f2_unavail_pct", "f2_unavail_alerts", "pi_boots", "pi_false_boots", "servo_duty_pm",
+                  "nav_missed", "ptr_stall", "ptr_slip", "usu_echo_pct")
+
+
+def encode_metrics(m: dict) -> bytes:
+    """metrics TLV(펌웨어 ble_metrics_encode, CANE_CONTRACT_METRICS_EXT 켬). m의 키가 있는 항목만 싣는다.
+    m["f2_status"] = {방향: [상태 0–7 횟수 8개]}(방향 −1, 0, +1 순으로 싣는다), 값이 없는 키는 싣지 않는다."""
+    def has(*ks):
+        return all(k in m for k in ks)
+    out = b""
+    if has("pose_drop_pm"):
+        out += tlv_put(MET_POSE_DROP, struct.pack("<H", m["pose_drop_pm"]))
+    if has("clk_rms_us"):
+        out += tlv_put(MET_CLK_RMS, struct.pack("<H", m["clk_rms_us"]))
+    if has("normal_us_pct", "normal_tof_pct"):
+        out += tlv_put(MET_NORMAL, bytes([m["normal_us_pct"], m["normal_tof_pct"]]))
+    if has("f1_count", "f1_mean_ms"):
+        out += tlv_put(MET_F1, struct.pack("<HH", m["f1_count"], m["f1_mean_ms"]))
+    if has("f2_unavail_pct", "f2_unavail_alerts"):
+        out += tlv_put(MET_F2_UNAVAIL, struct.pack("<BH", m["f2_unavail_pct"], m["f2_unavail_alerts"]))
+    if has("pi_boots", "pi_false_boots"):
+        out += tlv_put(MET_PI_BOOT, struct.pack("<HH", m["pi_boots"], m["pi_false_boots"]))
+    for t, key in ((MET_SERVO_DUTY, "servo_duty_pm"), (MET_NAV_MISSED, "nav_missed"), (MET_PTR_STALL, "ptr_stall"),
+                   (MET_PTR_SLIP, "ptr_slip")):
+        if has(key):
+            out += tlv_put(t, struct.pack("<H", m[key]))
+    if has("usu_echo_pct"):
+        out += tlv_put(MET_USU_ECHO, bytes([m["usu_echo_pct"]]))
+    for d in MET_F2_DIRS:
+        row = (m.get("f2_status") or {}).get(d)
+        if row is not None:
+            if len(row) != MET_F2_STATES:
+                raise ValueError("0x0C 행은 상태 8개")
+            out += tlv_put(MET_F2_STATUS, struct.pack("<b", d) + bytes(min(int(x), 0xFF) for x in row))
+    if has("resets"):
+        out += tlv_put(MET_RESETS, struct.pack("<H", m["resets"]))
+    if has("pi_power"):
+        out += tlv_put(MET_PI_POWER, bytes([m["pi_power"]]))
+    if has("ptr_defer"):
+        out += tlv_put(MET_PTR_DEFER, struct.pack("<H", m["ptr_defer"]))
+    return out

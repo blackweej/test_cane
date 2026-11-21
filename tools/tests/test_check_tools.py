@@ -94,6 +94,7 @@ def test_key_refs_flags_c_python_and_docs():
     assert any("use.py" in b and "IMU_FS_GYRO" in b for b in bad)
     assert any("a.md" in b and "IMU.FS.gyro" in b for b in bad)
     assert not any("`IMU.FS_G`" in b for b in bad)
+    assert not any("P_NULL_KEY" in b for b in bad)   # 값이 null인 키(_MISSING 표시)는 위반이 아니다
     assert len(bad) == 3
 
 

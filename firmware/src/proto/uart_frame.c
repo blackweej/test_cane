@@ -109,3 +109,25 @@ int result_decode(const uint8_t *in, size_t len, result_t *r) {
     }
     return UF_OK;
 }
+
+size_t ready_encode(uint8_t out[READY_LEN], const ready_t *r) {
+    pb_put_u16(out, r->sw_version);
+    pb_put_u32(out + 2, r->calib_id);
+    pb_put_u16(out + 6, r->params_version);
+    return READY_LEN;
+}
+
+int ready_decode(const uint8_t *in, size_t len, ready_t *r) {
+    if (len != READY_LEN) return UF_ERR_LEN;
+    r->sw_version = pb_get_u16(in);
+    r->calib_id = pb_get_u32(in + 2);
+    r->params_version = pb_get_u16(in + 6);
+    return UF_OK;
+}
+
+int req_id_decode(const uint8_t *in, size_t len, size_t want, uint8_t *req_id, uint8_t *reason) {
+    if (len != want || want < 1u) return UF_ERR_LEN;
+    *req_id = in[0];
+    if (reason) *reason = want > 1u ? in[1] : 0u;
+    return UF_OK;
+}

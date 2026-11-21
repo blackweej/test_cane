@@ -20,7 +20,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _cli import setup_stdio  # noqa: E402
 
-GUARDED = ("f4_pipe.c", "f2_pipe.c", "tof_cols.c", "us_seq.c", "dist_usu.c")
+# dist_pipe.c·f1_alarm.c·f2_detect.c·theta_ctr.c: F1·F2 감지 판정 algo(f4_pipe·f2_pipe가 부른다, 세션 1)
+GUARDED = ("f4_pipe.c", "f2_pipe.c", "tof_cols.c", "us_seq.c", "dist_usu.c", "dist_pipe.c", "f1_alarm.c",
+           "f2_detect.c", "theta_ctr.c")
 FORBIDDEN = ("pi_power.h", "ble_svc.h", "f1_nav.h", "f3_coord.h")
 SKIP_DIRS = ("third_party", "build")
 

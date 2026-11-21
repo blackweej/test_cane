@@ -37,5 +37,13 @@ size_t event_encode(uint8_t out[EVENT_MAX_LEN], uint8_t code, uint32_t pico_ms, 
 size_t event_encode_f1_on(uint8_t out[EVENT_MAX_LEN], uint32_t pico_ms, uint16_t distance_mm, uint8_t channel_bits);
 size_t event_encode_f2_status(uint8_t out[EVENT_MAX_LEN], uint32_t pico_ms, uint8_t stage);
 size_t event_encode_fault(uint8_t out[EVENT_MAX_LEN], uint32_t pico_ms, uint8_t fault);
+/* 0x10 F2 예고: 분류 u8 (1 상승, 2 하강, 3 낙차) · 가장자리 거리 mm u16 · 깊이 mm i16 */
+size_t event_encode_f2_preview(uint8_t out[EVENT_MAX_LEN], uint32_t pico_ms, uint8_t kind, uint16_t edge_mm,
+                               int16_t depth_mm);
+/* 0x40 MODE: 0 BOOT, 1 STOP, 2 WALK, 3 IDLE, 4 ARM, 5 MEAS */
+size_t event_encode_mode(uint8_t out[EVENT_MAX_LEN], uint32_t pico_ms, uint8_t mode);
+/* 0x41 HINT: 1 잠시 멈춰 주세요(COLD), 2 페어링 창 열림. CANE_CONTRACT_HINT가 0이면 0(보내지 않음) */
+enum { HINT_COLD = 1, HINT_PAIR_WINDOW = 2 };
+size_t event_encode_hint(uint8_t out[EVENT_MAX_LEN], uint32_t pico_ms, uint8_t hint);
 
 #endif

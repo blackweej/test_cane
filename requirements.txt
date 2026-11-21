@@ -5,3 +5,5 @@ scipy==1.17.1
 PyYAML==6.0.3
 pyserial==3.5
 pytest==9.2.0
+# pi/f2meas를 호스트에서 시험할 때(host/f2sim, pi/tests) 필요하다
+opencv-python-headless==5.0.0.93

@@ -1,6 +1,7 @@
 /* 로그 레코드 C 하네스 (tools/check_log_records.py가 부른다). 호스트 전용.
  * 고정된 입력으로 레코드 프레임을 만들어 "이름 16진" 한 줄씩 낸다. 같은 입력을 check_log_records.py가 Python으로 만든다.
  * 입력 값은 경계(u64 큰 시각, 0xFFFF, 음수, 255 B 조각)를 일부러 넣었다. */
+#include <math.h>   /* NAN */
 #include <stdio.h>
 #include <string.h>
 
@@ -60,5 +61,37 @@ int main(void) {
     printf("cfg_too_long %d\n", (int)log_cfg_payload(p, &c, 0, 1, text, sizeof text + 1));
 
     emit("text", 1, LK_TEXT, (const uint8_t *)"LOGDROP imu=0", 13);
+
+    n = log_align_payload(p, 0xFFFFFFFFu, LOG_ALIGN_DROPPED, 15000, (const float[4]){0.0f, 0.0f, 0.0f, 0.0f}, 0);
+    emit("align", 20, LK_ALIGN, p, n);
+    n = log_align_payload(p, LOG_ALIGN_ID(2, 0x123456789ull), LOG_ALIGN_OK, 312,
+                          (const float[4]){0.70710677f, -0.5f, 0.25f, -0.4330127f}, 0xFFFF);
+    emit("align_ok", 21, LK_ALIGN, p, n);
+    n = log_decision_payload(p, 7, 63, 4, 1);
+    emit("decision", 21, LK_DECISION, p, n);
+    n = log_vibw_payload(p, 1, -1500, 1);
+    emit("vibw", 22, LK_VIBW, p, n);
+    n = log_nav_payload(p, 151.25f, -3.5f, 12.75f, 4.0f, 183, 0, 1, 1);
+    emit("nav", 28, LK_NAV, p, n);
+    n = log_nav_payload(p, 0.0f, NAN, NAN, NAN, 44, 0x21, 0, 0);
+    emit("nav_gated", 29, LK_NAV, p, n);
+    const uint8_t mq[3] = {12, 1, 2}, mp[2] = {12, 3}, mr[4] = {12, 0, 0xFF, 0};
+    n = log_meas_payload(p, mq, sizeof mq, mp, sizeof mp, mr, sizeof mr, 1, -128);
+    emit("meas", 30, LK_MEAS, p, n);
+    n = log_meas_payload(p, mq, sizeof mq, 0, 0, 0, 0, 0xFF, -128);
+    emit("meas_abort", 31, LK_MEAS, p, n);
+    n = log_gpio_in_payload(p, 14, 1);
+    emit("gpio_in", 32, LK_GPIO_IN, p, n);
+    const float qc[4] = {0.99999f, 0.001f, -0.002f, 0.0f}, bg[3] = {1e-3f, -2e-3f, 5e-4f}, fm[3] = {0.1f, -0.2f, 9.8f};
+    n = log_core_still(p, 65535, 0xFFFFFFFF00000001ull, qc, bg, fm, 1.25f);
+    emit("core_still", 23, LK_CORE, p, n);
+    n = log_core_epoch(p, 2, 123456789ull, qc);
+    emit("core_epoch", 24, LK_CORE, p, n);
+    n = log_core_moving(p, 99);
+    emit("core_moving", 25, LK_CORE, p, n);
+    n = log_core_turn(p, 1000000ull, 3.25f, 2.0f, -0.5f);
+    emit("core_turn", 26, LK_CORE, p, n);
+    n = log_core_imu_fault(p, 7, 1);
+    emit("core_imu_fault", 27, LK_CORE, p, n);
     return 0;
 }

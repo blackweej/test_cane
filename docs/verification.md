@@ -48,6 +48,12 @@ python -m s1.capture --port COM5 --purpose crc1h --purpose seq1h --scene indoor 
 python -m s1.report --manifest ../data/s1/manifest.json --out ../results/s1/report.md --test 1
 ```
 
+세션 2·3 벤치(층 3 Pi 기동, 층 4 포인터·BLE·측정)는 1시간 기록과 따로 짧게 남긴다. 목적이 `ptr`(구동), `ptr_stall`(축을 막음), `ptr_slip`(손가락으로 밀었다 뗌), `ptr_behind`(목표를 뒤쪽에 둠), `ble`(실기 앱 연결), `i17`(측정 중 포인터 요청), `meas`(Pi와 측정), `tmo`(Pi 흉내 `host/pisim.py`로 시간 초과 경로)인 기록에는 그 항목만 묻는다. 이런 기록이 하나도 없으면 그 항목은 판정 불가로 보이고 시험 1 판정에 넣지 않는다.
+
+```bash
+python -m s1.capture --port COM5 --purpose ptr --purpose ble --scene indoor --power usb --vbus connected --minutes 5
+```
+
 ### 층 0 기록·판
 
 | 번호 | 확인 | 기준 | 실패하면 볼 곳 | 옛 번호 | 도구·시점 |
@@ -109,7 +115,7 @@ python -m s1.report --manifest ../data/s1/manifest.json --out ../results/s1/repo
 | --- | --- | --- | --- | --- | --- |
 | T1-3.1 | 킵얼라이브 펄스 | 보고: 부팅 뒤 시간 ÷ `PWR.KEEPALIVE` 주기 | pwr_sw, GP7 | C4 | 로그 도구 |
 | T1-3.2 | 5 V 버스 | Pi 측정 중 버스 끝 ≥ 4.75 V(`PWR.BUS_V_MIN`), 서보 걸림에도 Pico 리셋 0, `PWR.PTR_DEFER`·`BAT.V_CUT`·`PTR.SLEW`·`CHG.PIGTAIL`·`PWR.BUS_I_MAX` | 셀 출력, 배선 저항, 서보 돌입 | M17, S5 | 측정, 세션 2·3 |
-| T1-3.3 | Pi 기동·에너지 | 10회: `PI.T_BOOT`·`PI.E_BOOT`·`PI.P_IDLE` | Pi OS 설정 | M13 | 측정, 세션 3 |
+| T1-3.3 | Pi 기동·에너지 | 10회: `PI.T_BOOT`·`PI.E_BOOT`·`PI.P_IDLE` | Pi OS 설정 | M13 | 측정(에너지) + 로그 도구(READY까지 시간, 목적 meas·tmo 기록), 세션 3 |
 | T1-3.4 | Pi 강제 차단 | 100회 파일시스템 정상(`PI.HALT_TIMEOUT`) | 읽기 전용 루트·데이터 파티션 | M13, S5 | 측정, 세션 3 |
 | T1-3.5 | 대기 전력 | USB 뺀 상태로 잰다 | 전원 스위치, ToF 대기 | S6 | 측정, 세션 4 |
 | T1-3.6 | 방전 곡선 | NL2150RX 실제 부하 → `BAT.STAGES`·`BAT.CURVE`·`BAT.DIV` | 분압·ADC | S6 | 측정, 세션 4 |
@@ -119,17 +125,17 @@ python -m s1.report --manifest ../data/s1/manifest.json --out ../results/s1/repo
 | 번호 | 확인 | 기준 | 실패하면 볼 곳 | 옛 번호 | 도구·시점 |
 | --- | --- | --- | --- | --- | --- |
 | T1-4.1 | IMU 고장 비상 경로 | IMU를 떼면 FAULT(IMU)와 위 초음파 비상 경보(`USU.IMU_FAIL_R`) | fault_mgr, f4_pipe | S3 | 세션 1 |
-| T1-4.2 | 포인터 전원·속도 | 서보 전원 스위치 GP8, 속도 제한 `PTR.SLEW` | ptr_drv, pwr_sw | S4 | 세션 2 |
-| T1-4.3 | 포인터 도착 | 엔코더 기준 ±`PTR.ARRIVE_TOL` | 펄스 보정(식 6-11), 엔코더 | S4 | 세션 2 |
-| T1-4.4 | 포인터 걸림 | 축을 막으면 걸림 감지, FAULT 0x0B, 펄스와 서보 전원 동시 차단 | out_arb, ptr_drv | S4 | 세션 2 |
+| T1-4.2 | 포인터 전원·속도 | 서보 전원 스위치 GP8, 속도 제한 `PTR.SLEW` | ptr_drv, pwr_sw | S4 | 로그 도구(명령 쪽: 구동 중에만 전원·펄스, 경사 ≤ `PTR.SLEW`. GP8 실제 전압은 측정), 세션 2 |
+| T1-4.3 | 포인터 도착 | 엔코더 기준 ±`PTR.ARRIVE_TOL` | 펄스 보정(식 6-11), 엔코더 | S4 | 로그 도구(HOLD까지 간 구동마다), 세션 2 |
+| T1-4.4 | 포인터 걸림 | 축을 막으면 걸림 감지, FAULT 0x0B, 펄스와 서보 전원 동시 차단 | out_arb, ptr_drv | S4 | 로그 도구(목적 ptr_stall 기록), 세션 2 |
 | T1-4.5 | 역구동·백래시 | 펄스 없는 역구동 토크 > 손가락 읽기 토크(`PTR.BACKDRIVE`), 손가락으로 민 엔코더 변화(`PTR.BACKLASH`) | 서보 기어, 축 | S4, H6d | 측정, 세션 2 |
-| T1-4.6 | 밀었다 떼기 | 떼면 다시 맞춤, 누르는 동안 맞서 돌지 않음 | 밀림 보정 | S4 | 세션 2 |
-| T1-4.7 | 뒤쪽 끝 붙임 | 목표가 뒤쪽일 때 좌우로 오가지 않음 | 식 6-10, 이력 | S4 | 세션 2 |
-| T1-4.8 | BLE 왕복 | 실기 앱과 nav_input 왕복(FakeCane 대신) | ble_svc, proto | S4 | 세션 2 |
+| T1-4.6 | 밀었다 떼기 | 떼면 다시 맞춤, 누르는 동안 맞서 돌지 않음 | 밀림 보정 | S4 | 로그 도구(목적 ptr_slip 기록), 세션 2 |
+| T1-4.7 | 뒤쪽 끝 붙임 | 목표가 뒤쪽일 때 좌우로 오가지 않음 | 식 6-10, 이력 | S4 | 로그 도구(목적 ptr_behind 기록: 끝 요청이 반대 끝으로 뒤집힘 0), 세션 2 |
+| T1-4.8 | BLE 왕복 | 실기 앱과 nav_input 왕복(FakeCane 대신) | ble_svc, proto | S4 | 로그 도구(목적 ble 기록: 지팡이 쪽 수신·순번. 순번 반향은 앱 기록), 세션 2 |
 | T1-4.9 | BLE 차단 시간 | 부하 6가지(`SYS.BLE_BLOCK_MAX`) → `CANE_BLE_ARCH` 결정 | cyw43 IRQ, BTstack | M2 | 측정, 세션 2 |
-| T1-4.10 | I17 실기 | MEAS 중 포인터 요청 → 서보 전원 꺼진 채 보류, 끝나면 마지막 명령 1회 | out_arb, pi_power | S5, I17 | 세션 3 |
-| T1-4.11 | 촬영 전환·결과 시간 | 어댑터 전환 100회(`CAP.SWITCH_T`·`CAP.SEQ`·`CAP.EXPO_LOCK`), Pi 준비 뒤 RESULT 99 백분위 ≤ 3 s | 전환 방식, Pi 계산 | M12, S5 | 지금 일부(f2real 단계 C), 세션 3 |
-| T1-4.12 | 타임아웃 경로 | Pi 무응답·UART 끊김 등 모든 타임아웃 | f3_coord, uart_link | S5 | 세션 3 |
+| T1-4.10 | I17 실기 | MEAS 중 포인터 요청 → 서보 전원 꺼진 채 보류, 끝나면 마지막 명령 1회 | out_arb, pi_power | S5, I17 | 로그 도구(목적 i17 기록: 측정 중에 목표를 바꾼다), 세션 3 |
+| T1-4.11 | 촬영 전환·결과 시간 | 어댑터 전환 100회(`CAP.SWITCH_T`·`CAP.SEQ`·`CAP.EXPO_LOCK`), Pi 준비 뒤 RESULT 99 백분위 ≤ 3 s | 전환 방식, Pi 계산 | M12, S5 | 로그 도구(목적 meas 기록: RESULT 시간, 노출 간격 보고). 전환 100회는 f2real 단계 C, 세션 3 |
+| T1-4.12 | 타임아웃 경로 | Pi 무응답·UART 끊김 등 모든 타임아웃 | f3_coord, uart_link | S5 | 로그 도구(목적 tmo 기록: `host/pisim.py --mode`로 경로마다), 세션 3 |
 | T1-4.13 | 플래시 소거 시간 | 1000회(`SYS.FLASH_ERASE_MAX`) → `CANE_FLASH_POLICY` 결정 | flash_q | M1 | 측정, 세션 4 |
 | T1-4.14 | 보정 COMMIT 거절 | 범위 밖 값 거절(`CAL.ACC_PASS`) | 보정 서비스 | S6, E5 | 세션 4 |
 | T1-4.15 | 재부팅 뒤 첫 판정 | 워치독·셀 접점 재부팅 → 첫 F1 판정 시간(`SYS.REBOOT_FIRST`) | 부팅 순서 | S6 | 세션 4 |
@@ -187,7 +193,7 @@ python -m s1.report --manifest ../data/s1/manifest.json --out ../results/s1/repo
 | T2-4.2 | BLE 연결 중 F1 지연 | ≤ 300 ms | BLE 처리가 코어1을 막음(T1-4.9) | S4 | 측정, 세션 2 |
 | T2-4.3 | 위 채널 거리 유지 | 식 6-3a | dist_usu, f4_pipe | S3 | 세션 1 |
 | T2-4.4 | 경보 중 정지 검출 | 경보 재생 중 정지 검출률 ≥ 90 % | 진동 결합(T2-1.2) | S3 | 세션 1 |
-| T2-4.5 | 포인터 듀티 | 보행 중 ≤ 10 % | f1_nav 게이트, sweep_tp | S4 | 세션 2 |
+| T2-4.5 | 포인터 듀티 | 보행 중 ≤ 10 % | f1_nav 게이트, sweep_tp | S4 | 로그 도구(WALK 구간 ÷ 서보 ACT 구간, `F3.SERVO_DUTY_MAX`), 세션 2 |
 | T2-4.6 | 보행 중 플래시 쓰기 | WALK 중 0건(로그로) | flash_q 정책 | S6 | 세션 4 |
 | T2-4.7 | 장착 상태 전원·측정 시간 | 측정 중 버스 끝 ≥ 4.75 V, 서보 걸림에도 리셋 0, Pi 준비 뒤 RESULT 99 백분위 ≤ 3 s | T1-3.2·T1-4.11과 비교 | M17, S5 | 측정, 세션 3 |
 | T2-4.8 | 실제 계단 기록 | 상승 계단, 판 20·30 mm, D 0.7–1.0 m, 줄자 정답. 하강·논슬립 계단은 실험에서 뺀다(들른 곳에 있으면 측정 원본만 남긴다) | 수치 판정은 T3-2.13 | S5 N2 | 측정, 세션 3 |
@@ -214,8 +220,8 @@ V1·V3·V3′(T3-1.1–1.3, T3-2.1)이 실패하면 §1 사용자 결정 1을 �
 | T3-0.1 | 검사 도구 | `tools/check_all.py` 통과: 기준 벡터(C·Python), 로그 레코드, I7, I13, 코어0 RAM(펌웨어 빌드 링크 뒤 `check_ram`), 수학 함수, 키 참조, 소스 목록, I16, I9·I5 소유자(`check_owners`) | 해당 검사의 출력 | S0 | 언제나, 커밋·굽기 전. pico-sdk가 없는 PC는 `--no-fw`(RAM 제외라고 알린다) |
 | T3-0.2 | C 단위 시험 | ctest 통과(정적 단언 I1·I2 포함) | 해당 시험 | S0 | 언제나 |
 | T3-0.3 | Python 시험 | pytest 통과(skip 수로 RAM 시험이 돌았는지 본다) | 해당 시험 | — | 언제나 |
-| T3-0.4 | 불변 조건 깨뜨리기 | 명세 §3.5의 깨뜨리는 시험: I3, I4, I7, I9, I11, I13, I14, I15, I16, I17, 포인터 ACT_SPAN | 해당 모듈 | S3–S5 | 그 모듈을 만드는 세션. 있음: I3 ctest `ground_est`, I4 `align_i4`, I5·I9 `i9_i5_breaks_outside_owner`(+ 구동 전 ACT_SPAN 순서 `replay_selftest`), I7 `i7_breaks_*`, I13 `i13_breaks_outside_us_seq`, I14·I15·I16 pytest(`pi/tests`, `host/tests/test_protocol.py`, `tools/tests/test_check_tools.py`), I17 `arb_rules`. 남음: I11(flash_q, 세션 4), 포인터 ACT_SPAN(ptr_drv, 세션 2) |
-| T3-0.5 | 경계·반례 | CLAUDE.md 테스트 원칙의 경계(359°↔1°, 무효값, u8 순번, u64 시각, epoch, ψ 전환)와 반례(n = 2 균일성, `uart.result_v3`) | 해당 식 | — | 그 식을 만드는 세션. 있음: 359°↔1° `dist_pipe`·`mathx_max_error`, 무효값 0xFFFF `s1_algo`·`log_records_c_and_python`, u32 µs 넘어감 `align_i4`, epoch 경계 보간 `align_i4`·`dist_pipe`, ψ 전환 `core0_algo`, n = 2 반례 `host/tests/test_f2sim.py`(기준 구현), `uart.result_v3` `golden_vectors_c_and_python`. 남음: u8 순번 255 → 0(nav_status, 세션 2), n = 2 반례의 C 구현(f5_ref, 세션 3) |
+| T3-0.4 | 불변 조건 깨뜨리기 | 명세 §3.5의 깨뜨리는 시험: I3, I4, I7, I9, I11, I13, I14, I15, I16, I17, 포인터 ACT_SPAN | 해당 모듈 | S3–S5 | 그 모듈을 만드는 세션. 있음: I3 ctest `ground_est`, I4 `align_i4`, I5·I9 `i9_i5_breaks_outside_owner`(+ 구동 전 ACT_SPAN 순서 `replay_selftest`), I7 `i7_breaks_*`, I13 `i13_breaks_outside_us_seq`, I14·I15·I16 pytest(`pi/tests`, `host/tests/test_protocol.py`, `tools/tests/test_check_tools.py`), I17 `arb_rules`, 포인터 ACT_SPAN `ptr_map_act_span`(늘리려는 ACT_END 무시, 모든 구동에서 실제 끝 ≤ 예상 끝). 남음: I11(flash_q, 세션 4) |
+| T3-0.5 | 경계·반례 | CLAUDE.md 테스트 원칙의 경계(359°↔1°, 무효값, u8 순번, u64 시각, epoch, ψ 전환)와 반례(n = 2 균일성, `uart.result_v3`) | 해당 식 | — | 그 식을 만드는 세션. 있음: 359°↔1° `dist_pipe`·`mathx_max_error`, 무효값 0xFFFF `s1_algo`·`log_records_c_and_python`, u32 µs 넘어감 `align_i4`, epoch 경계 보간 `align_i4`·`dist_pipe`, ψ 전환 `core0_algo`, n = 2 반례 `host/tests/test_f2sim.py`(기준 구현), `uart.result_v3` `golden_vectors_c_and_python`, u8 순번 255 → 0 `f3_nav`·`replay_selftest`(nav_input 순번 250 → 4, 누락 0). 남음: n = 2 반례의 C 구현(f5_ref, 세션 3) |
 
 ### 층 1 합성 정답
 
@@ -246,7 +252,7 @@ V1·V3·V3′(T3-1.1–1.3, T3-2.1)이 실패하면 §1 사용자 결정 1을 �
 | T3-2.8 | 경과 시간 망각 | 망각 방식 비교 | ground_est | S2 | 세션 1 |
 | T3-2.9 | β_eff 산포 | 노면 간 산포 ±2.5° 또는 평균 치우침 ±5°를 넘으면 D1 고정 β를 버림(명세 §13 #47) | D1 모형 | M10 | T2-2.2 기록, 세션 1 |
 | T3-2.10 | 첫 양성 거리 실로그 | 아래 초음파 첫 양성 거리 재확인(판정에 쓰지 않음) | 하단 탐지 성능 | S2 | 세션 1 |
-| T3-2.11 | F3 정확도 | 직진 구간 오프셋 오차 95 백분위 ≤ 15°, 정규화 오차 (ô − ô_true)/√P SD 0.7–1.4 | f1_nav 필터 | S4 | 세션 2 |
+| T3-2.11 | F3 정확도 | 직진 구간 오프셋 오차 95 백분위 ≤ 15°, 정규화 오차 (ô − ô_true)/√P SD 0.7–1.4 | f1_nav 필터 | S4 | `python -m s1.f3acc <로그> --truth <직진 구간 방위.json>`(NAV 레코드, 세션 2 펌웨어 보행 기록) |
 | T3-2.12 | F2 카메라 지그 정확도 | 지그 촬영 ↔ `truth.yaml`(선 수, σ_β, 단별 높이, 판 검출) | 노징 검출, 보정 | f2real 단계 B | `host/f2real`, 지금(자료가 있으면) |
 | T3-2.13 | N2 수치 | 가드 틀림/받아들임 ≤ 1 %, D 1.0 m 단차 σ ≤ 2 mm(줄자 대비), 판 20·30 mm "심함" ≥ 90 %, 평탄 계단 거짓 "심함" ≤ 5 %, 아래 30°에서 D 0.7–1.0 m 상승 공통 노징 ≥ 3, MOTION ≤ 20 %. 논슬립 없는 하강 20 mm ≥ 80 %는 하강을 실험에서 빼서 보류 | 단별 σ, 균일성 | N2, S5 | T2-4.8 기록, 세션 3 |
 | T3-2.14 | V7 지표 | T2-5.4의 수치 | F1 판정 | V7 | T2-5.4 기록 |

@@ -12,6 +12,11 @@
   - ToF: 프레임 수(반 프레임 둘이 다 온 것), 1 s 창 최저 율, 판독 시간, 유효 상태 비율(TOF.VALID_STATUS 임시값),
     앞 프레임과 내용이 같은 프레임 수(같은 프레임을 두 번 읽음), 그것을 뺀 주기 중앙값과 설정 TOF.RATE
   - 시계 대응: DEN 표시 표본 ↔ 아래 초음파 트리거 시각(= DEN 펄스)으로 호스트에서 다시 맞춘 잔차(TIME.CLK_WIN 창)
+  - 세션 2(포인터·BLE·F3, s2): PTR 레코드로 나눈 구동(경사 속도, 도착 오차, 끝난 상태), 걸림·밀림 구간, 상태와 서보 전원·펄스가
+    어긋난 레코드, EVT 16 포인터 요청(끝 붙임 뒤집힘), BLE_IN nav_input(길이, 순번 누락), 모드 WALK 구간과 서보 ACT 구간(듀티),
+    NAV 레코드(T3-2.11 입력)
+  - 세션 3(Pi·F2 측정, s3): Pi 전원 전이(EVT 9)와 기동 시간, 강제 차단, 측정(MEAS 모드 구간)마다 시작·끝·F2_STATUS·결과 상태·
+    Pi 준비 뒤 RESULT까지 시간, 촬영 펄스(ALIGN 채널 3) 간격, 포인터 보류 구간(MEAS ∪ Pi BOOT·BUSY)과 그 안의 서보 구동
 문턱은 레지스트리 생성 상수(cane_log.params)에서만 읽는다(CLAUDE.md 규칙 2).
 
 가짜 에코 판정: 이 저장소에 원문 규칙이 없다. 장면 기준(정지한 장면에서 채널마다 있어야 할 표적 거리 범위, 또는 'none' = 표적 없음)을
@@ -22,6 +27,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import struct
 import sys
 from collections import Counter
 from dataclasses import asdict, dataclass, field
@@ -85,6 +91,8 @@ class Boot:
     stat: dict
     init: dict
     drop_spans: list[dict]      # S1STAT a의 imu_drop·oth_drop이 는 때를 이어진 초끼리 묶음 {t0_s, t1_s, imu, oth}
+    s2: dict = field(default_factory=dict)   # 세션 2(포인터·BLE·F3) 요약, _session2
+    s3: dict = field(default_factory=dict)   # 세션 3(Pi·F2 측정) 요약, _session3
 
 
 @dataclass
@@ -328,6 +336,261 @@ def _stat(texts: list[tuple[int, str]]) -> tuple[dict, dict, list[dict]]:
     return stat, init, spans
 
 
+# ---------------------------------------------------------------- 세션 2: 포인터·BLE·F3
+
+PTR_IDLE, PTR_MOVING, PTR_HOLD, PTR_STALLED, PTR_SLIP_WAIT, PTR_FAULT, PTR_NO_ZERO = range(7)   # ptr_map·ptr_drv
+PTR_DRIVING = (PTR_MOVING, PTR_HOLD)
+ACT_SERVO = 2
+EVT_SRC_MODE, EVT_SRC_FAULT, EVT_SRC_F3_PTR = 1, 15, 16   # 명세 §10.2, §13 #53 ③
+MODE_WALK = 2
+FAULT_POINTER = 0x0B
+BLE_CH_CONN, BLE_CH_NAV_INPUT = 0x0000, 0x0101
+NAV_INPUT_LEN = 12
+U8_WRAP = 256
+SLEW_STILL_DEG = 1e-6        # 이 아래의 명령각 변화는 "경사 끝"(f32 반올림만 남음). 단위 정의
+DECIDEG = 10.0               # EVT 16 인자 0.1°
+
+
+def _wrap180(d: float) -> float:
+    return (d + 180.0) % 360.0 - 180.0
+
+
+def _ptr_moves(ptr: list[tuple]) -> tuple[list[dict], list[dict], list[dict], list[dict]]:
+    """PTR (t, 명령각 °, 펄스 µs, 엔코더각 °, 상태, 전원) 열 → 구동, 걸림, 밀림, 상태·전원 불일치.
+    구동 = MOVING·HOLD가 이어진 구간. 경사 속도는 구간 첫 MOVING부터 명령각이 처음 멈추는 곳까지의 이웃 레코드 사이.
+    도착 오차 = 마지막 HOLD 레코드의 |wrap180(명령 − 엔코더)|(HOLD 없이 끝나면 None: 새 명령·보류·걸림으로 멈춤)."""
+    moves, stalls, slips, viol = [], [], [], []
+    i, n = 0, len(ptr)
+    while i < n:
+        t, cmd, pulse, enc, st, pw = ptr[i]
+        if st not in PTR_DRIVING and (pw or pulse):
+            viol.append({"t_s": t / US_PER_S, "state": st, "power": pw, "pulse_us": pulse})
+        if st == PTR_STALLED and (i == 0 or ptr[i - 1][4] != PTR_STALLED):
+            stalls.append({"t_s": t / US_PER_S, "power": pw, "pulse_us": pulse})
+        if st == PTR_SLIP_WAIT and (i == 0 or ptr[i - 1][4] != PTR_SLIP_WAIT):
+            j = i
+            while j < n and ptr[j][4] == PTR_SLIP_WAIT:
+                j += 1
+            slips.append({"t0_s": t / US_PER_S, "t1_s": ptr[j - 1][0] / US_PER_S,
+                          "fought": any(ptr[x][5] or ptr[x][2] for x in range(i, j)),
+                          "next_state": ptr[j][4] if j < n else None, "move_index": len(moves) if j < n else None})
+        if st != PTR_MOVING:
+            i += 1
+            continue
+        j = i
+        while j < n and ptr[j][4] in PTR_DRIVING:
+            j += 1
+        seg = ptr[i:j]
+        rates, ramp = [], True
+        for a, b in zip(seg, seg[1:]):
+            if a[4] != PTR_MOVING or b[4] != PTR_MOVING or not ramp:
+                break
+            dc = abs(b[1] - a[1])
+            if dc < SLEW_STILL_DEG:
+                ramp = False
+                continue
+            if b[0] > a[0]:
+                rates.append(dc * US_PER_S / (b[0] - a[0]))
+        holds = [r for r in seg if r[4] == PTR_HOLD]
+        moves.append({"t0_s": seg[0][0] / US_PER_S, "t1_s": seg[-1][0] / US_PER_S,
+                      "from_deg": seg[0][3], "to_deg": seg[-1][1],
+                      "slew_max_dps": max(rates) if rates else None,
+                      "arrive_err_deg": abs(_wrap180(holds[-1][1] - holds[-1][3])) if holds else None,
+                      "end_state": ptr[j][4] if j < n else None,
+                      "unpowered": sum(1 for r in seg if not r[5])})
+        i = j
+    return moves, stalls, slips, viol
+
+
+def _overlap(spans, iv) -> float:
+    """구간 열 spans와 iv들의 겹친 길이 합 [µs]"""
+    tot = 0
+    for a, b in spans:
+        for c, d in iv:
+            lo, hi = max(a, c), min(b, d)
+            if hi > lo:
+                tot += hi - lo
+    return float(tot)
+
+
+def _session2(by: dict, t_end: int) -> dict:
+    out = {"ptr_records": 0}
+    ptr = []
+    for r in by.get(k.K_PTR, []):
+        cmd, pulse, enc, st, pw = struct.unpack(k.PTR_FMT, r.payload)
+        ptr.append((r.t_us, cmd, pulse, enc, st, pw))
+    ptr.sort(key=lambda x: x[0])
+    out["ptr_records"] = len(ptr)
+    out["moves"], out["stalls"], out["slips"], out["ptr_state_power_viol"] = _ptr_moves(ptr)
+    evts = sorted((r.t_us, *struct.unpack(k.EVT_FMT, r.payload)) for r in by.get(k.K_EVT, []))
+    out["ptr_fault_t_s"] = [t / US_PER_S for t, src, _p, new, arg in evts
+                            if src == EVT_SRC_FAULT and new == 1 and arg == FAULT_POINTER]
+    reqs = [(t, new, arg) for t, src, prev, new, arg in evts if src == EVT_SRC_F3_PTR and prev == 0]
+    end = round(P.PTR_RANGE_MAX * DECIDEG)
+    ends = [(t, arg) for t, neutral, arg in reqs if not neutral and abs(arg) >= end]
+    flips = [t / US_PER_S for (t0, a0), (t, a) in zip(ends, ends[1:]) if a0 * a < 0]
+    out["ptr_requests"] = len(reqs)
+    out["ptr_end_requests"] = len(ends)
+    out["ptr_end_flips_t_s"] = flips
+    # BLE_IN nav_input
+    nav_in, conn = [], []
+    for r in by.get(k.K_BLE_IN, []):
+        ch = struct.unpack_from("<H", r.payload)[0]
+        d = r.payload[2:]
+        if ch == BLE_CH_NAV_INPUT:
+            nav_in.append((r.t_us, d))
+        elif ch == BLE_CH_CONN and d:
+            conn.append((r.t_us, d[0]))
+    bad = sum(1 for _, d in nav_in if len(d) != NAV_INPUT_LEN)
+    seqs = [d[NAV_INPUT_LEN - 1] for _, d in nav_in if len(d) == NAV_INPUT_LEN]
+    missed = dup = 0
+    for a, b in zip(seqs, seqs[1:]):
+        g = (b - a) % U8_WRAP
+        if g == 0:
+            dup += 1
+        else:
+            missed += g - 1
+    out["nav_input"] = {"n": len(nav_in), "bad_len": bad, "missed": missed, "dup": dup, "connects": sum(c for _, c in conn),
+                        "rate_hz": _rate(np.array([t for t, _ in nav_in], dtype=np.int64))}
+    # 모드 WALK 구간과 서보 ACT 구간(T2-4.5)
+    walk, t_w = [], None
+    for t, src, prev, new, arg in evts:
+        if src != EVT_SRC_MODE:
+            continue
+        if new == MODE_WALK and t_w is None:
+            t_w = t
+        elif new != MODE_WALK and t_w is not None:
+            walk.append((t_w, t))
+            t_w = None
+    if t_w is not None:
+        walk.append((t_w, t_end))
+    spans = {}
+    for r in by.get(k.K_ACT, []):
+        act, ident, t_on, t_off = struct.unpack(k.ACT_FMT, r.payload)
+        if act == ACT_SERVO:
+            spans[(ident, t_on)] = (t_on, t_off)   # 닫는 레코드(같은 id·t_on)가 예상 끝을 실제 끝으로 바꾼다
+    sv = sorted(spans.values())
+    walk_us = float(sum(b - a for a, b in walk))
+    out["walk_s"] = walk_us / US_PER_S
+    out["servo_spans"] = len(sv)
+    out["servo_walk_s"] = _overlap(sv, walk) / US_PER_S
+    out["duty_walk"] = out["servo_walk_s"] / out["walk_s"] if walk_us else None
+    w = P.F3_SERVO_DUTY_WIN_WINDOW_US
+    worst = None
+    for a, b in walk:   # 창 하나 = F3.SERVO_DUTY_WIN.window, WINDOW_S 간격으로 민다
+        for c in range(a, b - w + 1, int(WINDOW_S * US_PER_S)):
+            v = _overlap(sv, [(c, c + w)]) / w
+            worst = v if worst is None else max(worst, v)
+    out["duty_window_max"] = worst
+    # NAV 레코드(T3-2.11)
+    out["nav"] = [(r.t_us, *k.decode_nav_payload(r.payload).__dict__.values()) for r in by.get(k.K_NAV, [])]
+    return out
+
+
+EVT_SRC_PI, EVT_SRC_F3C, EVT_SRC_PTR_DEFER = 9, 10, 14
+PP_OFF, PP_BOOT, PP_READY, PP_BUSY, PP_HALT, PP_FAULT = range(6)          # algo/pi_pwr.h
+F3M_IDLE, F3M_WAIT_PI, F3M_CAPTURE, F3M_RESULT = range(4)                 # algo/f3_meas.h
+MODE_MEAS = 5
+F2ST_FAIL_MIN = 0x80
+
+
+def _meas_result_status(p: bytes):
+    """MEAS 레코드의 RESULT 원문 → 상태(없으면 None)"""
+    m = k.decode_meas_payload(p)
+    return m.result[1] if len(m.result) > 1 else None
+
+
+def _session3(by: dict, t_end: int) -> dict:
+    evts = sorted((r.t_us, *struct.unpack(k.EVT_FMT, r.payload)) for r in by.get(k.K_EVT, []))
+    pi = [(t, prev, new, arg) for t, src, prev, new, arg in evts if src == EVT_SRC_PI]
+    boots, t_boot = [], None
+    for t, prev, new, arg in pi:
+        if new == PP_BOOT:
+            t_boot = t
+        elif t_boot is not None and prev == PP_BOOT:
+            boots.append({"t_s": t_boot / US_PER_S, "s": (t - t_boot) / US_PER_S, "to": new})
+            t_boot = None
+    forced = sum(1 for t, prev, new, arg in pi if prev == PP_HALT and new == PP_OFF and arg < 0)
+    f3 = [(t, prev, new, arg) for t, src, prev, new, arg in evts if src == EVT_SRC_F3C and (prev or new)]
+    codes = [(t, arg) for t, src, prev, new, arg in evts if src == EVT_SRC_F3C and not prev and not new]
+    # 측정 = MEAS 모드 구간
+    meas, t_m = [], None
+    for t, src, prev, new, arg in evts:
+        if src != EVT_SRC_MODE:
+            continue
+        if new == MODE_MEAS and t_m is None:
+            t_m = t
+        elif prev == MODE_MEAS and t_m is not None:
+            meas.append([t_m, t])
+            t_m = None
+    if t_m is not None:
+        meas.append([t_m, None])
+    mrec = sorted((r.t_us, _meas_result_status(r.payload)) for r in by.get(k.K_MEAS, []))
+    out_m = []
+    for a, b in meas:
+        hi = b if b is not None else t_end + 1
+        cs = [c for t, c in codes if a <= t <= hi]
+        cap = [t for t, prev, new, arg in f3 if new == F3M_CAPTURE and a <= t <= hi]
+        done = [t for t, prev, new, arg in f3 if prev == F3M_RESULT and new == F3M_IDLE and a <= t <= hi]
+        rs = [s for t, s in mrec if a <= t <= hi + 1]
+        out_m.append({"t0_s": a / US_PER_S, "t1_s": None if b is None else b / US_PER_S, "codes": cs,
+                      "result_status": rs[-1] if rs else None,
+                      "result_s": (done[-1] - cap[0]) / US_PER_S if cap and done else None})
+    # 촬영 펄스(ALIGN 채널 3): 펄스 시각 = 레코드 t의 위 비트 + id 하위 30비트
+    pulses = []
+    for r in by.get(k.K_ALIGN, []):
+        ev, res, wait, q, ep = k.decode_align_payload(r.payload)
+        if ev >> 30 != k.ALIGN_CH_CAPTURE:
+            continue
+        ts = (r.t_us & ~k.ALIGN_T_MASK) | (ev & k.ALIGN_T_MASK)
+        if ts > r.t_us:
+            ts -= k.ALIGN_T_MASK + 1
+        pulses.append((ts, res))
+    pulses.sort()
+    gaps = [(b[0] - a[0]) / US_PER_S for a, b in zip(pulses, pulses[1:]) if b[0] - a[0] < P.F2_MEAS_TIMEOUT_CAPTURE_US]
+    # 포인터 보류 구간 = MEAS ∪ Pi BOOT·BUSY (I17)
+    iv = [(a, b if b is not None else t_end) for a, b in meas]
+    t_p, st = None, PP_OFF
+    for t, prev, new, arg in pi:
+        d_old, d_new = st in (PP_BOOT, PP_BUSY), new in (PP_BOOT, PP_BUSY)
+        if d_new and not d_old:
+            t_p = t
+        elif d_old and not d_new and t_p is not None:
+            iv.append((t_p, t))
+            t_p = None
+        st = new
+    if t_p is not None:
+        iv.append((t_p, t_end))
+    iv.sort()
+    merged = []
+    for a, b in iv:
+        if merged and a <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    spans = {}
+    for r in by.get(k.K_ACT, []):
+        act, ident, t_on, t_off = struct.unpack(k.ACT_FMT, r.payload)
+        if act == ACT_SERVO:
+            spans[(ident, t_on)] = (t_on, t_off)
+    on_times = sorted(v[0] for v in spans.values())
+    ptr_pw = [(r.t_us, struct.unpack(k.PTR_FMT, r.payload)[4]) for r in by.get(k.K_PTR, [])]
+    reqs = [t for t, src, prev, new, arg in evts if src == EVT_SRC_F3_PTR and prev == 0]
+    tick = P.SYS_TICK_US
+    defer = []
+    for a, b in merged:
+        defer.append({"t0_s": a / US_PER_S, "t1_s": b / US_PER_S,
+                      "requests": sum(1 for t in reqs if a <= t < b),
+                      "drives": sum(1 for t in on_times if a + tick < t < b),
+                      "powered": sum(1 for t, pw in ptr_pw if a + tick < t < b and pw),
+                      "after": sum(1 for t in on_times if b <= t <= b + 2 * tick),
+                      "closed": b < t_end})
+    return {"pi": [{"t_s": t / US_PER_S, "prev": p_, "new": n_, "arg": a_} for t, p_, n_, a_ in pi],
+            "boots": boots, "forced_off": forced, "meas": out_m, "pulses": len(pulses),
+            "pulse_drop": sum(1 for _, r in pulses if r != k.ALIGN_OK), "pulse_gaps_s": gaps, "defer": defer,
+            "defer_evt": sum(1 for t, src, prev, new, arg in evts if src == EVT_SRC_PTR_DEFER and new == 1)}
+
+
 def _split_boots(recs):
     """새 부팅 = 레코드 시각이 그때까지의 최대보다 2 × SYS.LOG_STATS_T 넘게 뒤로 감(Pico 시각은 부팅마다 0부터).
     한 부팅 안에서도 종류마다 레코드 시각의 기준이 달라(IMU 판독 시각, 초음파 트리거, ToF INT) 로그 순서와
@@ -391,7 +654,7 @@ def _boot(idx, recs, scene_down, scene_up) -> Boot:
         imu=_imu(by.get(k.K_IMU, [])),
         us={"down": _us_channel(us["down"], scene_down), "up": _us_channel(us["up"], scene_up)},
         us_frame=frame, tof=_tof(by.get(k.K_TOF, [])), clock=_clock(by.get(k.K_IMU, []), down_t),
-        stat=stat, init=init, drop_spans=drop_spans)
+        stat=stat, init=init, drop_spans=drop_spans, s2=_session2(by, int(ts[-1])), s3=_session3(by, int(ts[-1])))
 
 
 def analyze_bytes(data: bytes, path: str = "<bytes>", scene_down=None, scene_up=None) -> LogReport:

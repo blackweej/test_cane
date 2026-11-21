@@ -1,4 +1,5 @@
 /* 결정적 수학 (명세 §3.4). 다항식 계수는 테일러 전개의 1/n! 등 수학 상수다(규칙 2의 예외).
+ * 코어0이 부르는 함수(sqrt, qexp, sin, cos, atan2, wrap, heading, vec_angle)는 ALGO_RAM이고, 그 안의 도우미는 항상 인라인이다(규칙 5).
  * 계수는 컴파일 시 IEEE float 나눗셈으로 접히므로 컴파일러와 무관하게 같은 비트다. */
 #include "mathx.h"
 
@@ -10,7 +11,7 @@
 
 float ALGO_RAM(mx_sqrtf)(float x) { return __builtin_sqrtf(x); }
 
-static int sign_bit(float x) {
+static inline __attribute__((always_inline)) int sign_bit(float x) {
     uint32_t u;
     memcpy(&u, &x, sizeof u);
     return (int)(u >> 31);
@@ -25,7 +26,7 @@ void ALGO_RAM(mx_qexp_cs)(float theta_sq, float *c, float *s) {
 }
 
 /* ── sin, cos: [−π/2, π/2]로 접은 뒤 테일러. 절단 오차 sin x¹³/13! ≤ 5.7e-8, cos x¹⁴/14! ≤ 6.4e-9 ── */
-static float sin_poly(float x) {
+static inline __attribute__((always_inline)) float sin_poly(float x) {
     float x2 = x * x;
     float p = -(1.0f / 39916800.0f);              /* −1/11! */
     p = (1.0f / 362880.0f) + x2 * p;              /* +1/9! */
@@ -35,7 +36,7 @@ static float sin_poly(float x) {
     return x + x * x2 * p;
 }
 
-static float cos_poly(float x) {
+static inline __attribute__((always_inline)) float cos_poly(float x) {
     float x2 = x * x;
     float p = (1.0f / 479001600.0f);              /* +1/12! */
     p = -(1.0f / 3628800.0f) + x2 * p;            /* −1/10! */
@@ -47,16 +48,16 @@ static float cos_poly(float x) {
 }
 
 /* π − |x| 를 두 조각 상수로 (|x| ∈ (π/2, π]) */
-static float pi_minus(float ax) { return (MX_PI - ax) + MX_PI_LO; }
+static inline __attribute__((always_inline)) float pi_minus(float ax) { return (MX_PI - ax) + MX_PI_LO; }
 
-float mx_sinf(float x) {
+float ALGO_RAM(mx_sinf)(float x) {
     ALGO_ASSERT(x >= -MX_PI && x <= MX_PI);
     float ax = x < 0.0f ? -x : x;
     float r = ax > MX_HALF_PI ? sin_poly(pi_minus(ax)) : sin_poly(ax);
     return x < 0.0f ? -r : r;
 }
 
-float mx_cosf(float x) {
+float ALGO_RAM(mx_cosf)(float x) {
     ALGO_ASSERT(x >= -MX_PI && x <= MX_PI);
     float ax = x < 0.0f ? -x : x;
     return ax > MX_HALF_PI ? -cos_poly(pi_minus(ax)) : cos_poly(ax);
@@ -68,7 +69,7 @@ float mx_cosf(float x) {
 #define MX_SQRT3 1.73205080756887729f
 #define MX_PI_6 0.523598775598298873f
 
-static float atan_poly(float u) {
+static inline __attribute__((always_inline)) float atan_poly(float u) {
     float u2 = u * u;
     float p = -(1.0f / 11.0f);
     p = (1.0f / 9.0f) + u2 * p;
@@ -78,7 +79,7 @@ static float atan_poly(float u) {
     return u + u * u2 * p;
 }
 
-static float atan_unit(float t) { /* t ∈ [0, 1] */
+static inline __attribute__((always_inline)) float atan_unit(float t) { /* t ∈ [0, 1] */
     if (t > MX_TAN_PI_12) {
         float u = (t * MX_SQRT3 - 1.0f) / (t + MX_SQRT3);
         return MX_PI_6 + atan_poly(u);
@@ -86,7 +87,7 @@ static float atan_unit(float t) { /* t ∈ [0, 1] */
     return atan_poly(t);
 }
 
-float mx_atan2f(float y, float x) {
+float ALGO_RAM(mx_atan2f)(float y, float x) {
     float ax = x < 0.0f ? -x : x;
     float ay = y < 0.0f ? -y : y;
     if (ax == 0.0f && ay == 0.0f) return 0.0f;      /* (0, 0) → 0 (명세 §3.4) */
@@ -130,7 +131,7 @@ float mx_expf(float x) {
 }
 
 /* ── 각도 ── */
-float mx_wrap_pi(float a) {
+float ALGO_RAM(mx_wrap_pi)(float a) {
     /* k = floor((a + π) / 2π), r = a − k·2π (두 조각 상수). int 변환이 넘치지 않는 범위만 받는다. */
     float t = (a + MX_PI) * (1.0f / MX_TWO_PI);
     ALGO_ASSERT(t > -2147483648.0f && t < 2147483648.0f);
@@ -143,14 +144,14 @@ float mx_wrap_pi(float a) {
     return r;
 }
 
-float mx_heading(float vx, float vy) {
+float ALGO_RAM(mx_heading)(float vx, float vy) {
     float h = mx_atan2f(vx, vy);                  /* heading(v) = atan2(v_x, v_y) */
     if (h < 0.0f) h += MX_TWO_PI;
     if (h >= MX_TWO_PI) h = 0.0f;
     return h;
 }
 
-float mx_vec_angle(const float a[3], const float b[3]) {
+float ALGO_RAM(mx_vec_angle)(const float a[3], const float b[3]) {
     float cx = a[1] * b[2] - a[2] * b[1];
     float cy = a[2] * b[0] - a[0] * b[2];
     float cz = a[0] * b[1] - a[1] * b[0];

@@ -39,18 +39,63 @@ typedef struct {
 } pose_ring_t;
 _Static_assert((P_TIME_RING_LEN & (P_TIME_RING_LEN - 1)) == 0, "TIME.RING_LEN은 2의 거듭제곱");
 
+/* 코어0 → 1 사건 (§9.1 STILL·EPOCH·MOVING·TURN·IMU_FAULT). 한 형에 모든 필드를 둔다(종류별로 쓰는 것만 채움) */
+enum { C0_STILL = 1, C0_EPOCH = 2, C0_MOVING = 3, C0_TURN = 4, C0_IMU_FAULT = 5 };
+typedef struct {
+    uint8_t type;
+    uint8_t code;          /* IMU_FAULT: 1 표본 끊김, 0 복귀 */
+    uint16_t epoch;        /* STILL·EPOCH: 새 epoch */
+    uint64_t t;            /* 사건 시각(Pico) */
+    float qc[4];           /* STILL·EPOCH: q_C (w, x, y, z), 재정렬이 없으면 단위 */
+    float bg[3];           /* STILL: b̂_g [rad/s] */
+    float f[3];            /* STILL: f̄ [m/s²] (몸체) */
+    float len_s;           /* STILL: 정지 길이 [s] */
+    float psi, T_sw, Psi;  /* TURN */
+} c0_msg_t;
+
+/* 코어1 → 0 명령 (§9.1 ACT_SPAN·ACT_END·MODE). MODE의 id = 1이면 반환점 기록 초기화(MDA_TP_RESET) */
+enum { C1_ACT_SPAN = 1, C1_ACT_END = 2, C1_MODE = 3 };
+typedef struct {
+    uint8_t type;
+    uint8_t kind;          /* ACT_SPAN: 액추에이터(LOG_ACT_*), MODE: 모드 */
+    uint16_t id;
+    uint64_t t_on, t_off;  /* t_off는 IMU.T_SETTLE 포함 */
+} c1_cmd_t;
+
+#define C0_MSG_Q_CAP 32
+#define C1_CMD_Q_CAP 16
+SPSC_DEFINE(c0_msg_q, c0_msg_t, C0_MSG_Q_CAP)
+SPSC_DEFINE(c1_cmd_q, c1_cmd_t, C1_CMD_Q_CAP)
+
+/* 요 상태 슬롯 (§3.2, seqlock 단일 슬롯). 코어0이 표본마다 쓰고 코어1이 읽는다 */
+typedef struct {
+    volatile uint32_t lock;
+    uint64_t t;
+    float psi, wz;         /* ψ [rad], ω_z [rad/s] (식 4-7) */
+    uint8_t still;         /* 정지 판정 */
+    uint8_t fwd;           /* 지팡이 축이 연직이라 전방축으로 ψ를 냄 */
+    uint8_t switches;      /* 축 전환 횟수(u8 돌아감). 바뀌면 ψ가 튈 수 있다(코어1이 앞 값과 비교) */
+} yaw_slot_t;
+
 typedef struct {
     volatile uint32_t fifo_reads, fifo_words, samples, int_miss, read_gap_violations, fifo_overrun;
     volatile uint32_t read_gap_max_us, log_q_drops, den_marks, den_paired, den_unpaired, orphan_words, cfg_change;
     volatile uint32_t ts_stale, imu_ok, spi_whoami, boot_skip;
     volatile float clk_rms_us, clk_max_us, clk_beta, odr_est_hz;
     volatile uint32_t clk_valid, clk_pairs, pose_seq;
+    volatile float still_lambda;            /* 마지막 Λ (식 4-4) */
+    volatile uint32_t still_n, bias_accept, bias_reject, realign, realign_flip, turns, msg_q_full, act_spans;
+    volatile uint32_t act_end_ignored;      /* 구간을 늘리려던 ACT_END(결함, algo/act_span.c) */
+    volatile uint32_t epoch;
 } core0_stats_t;
 
 extern imu_log_q_t g_imu_log_q;
 extern den_q_t g_den_q;
 extern pose_ring_t g_pose_ring;
 extern core0_stats_t g_core0_stats;
+extern c0_msg_q_t g_c0_msg_q;
+extern c1_cmd_q_t g_c1_cmd_q;
+extern yaw_slot_t g_yaw;
 /* 코어1이 초기화(ToF 펌웨어 적재 등, 수백 ms)를 마치고 로그를 비우기 시작하면 1. 그 전 IMU 표본은 로그 큐에 넣지 않고 센다 */
 extern volatile uint32_t g_core1_ready;
 

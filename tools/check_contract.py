@@ -30,8 +30,44 @@ from cane_log.conv import f32, f32_bits  # noqa: E402
 from cane_log.crc import crc16_ccitt_false  # noqa: E402
 
 GOLDEN = ROOT / "contract" / "golden_vectors.json"
+CONTRACT_H = ROOT / "firmware" / "src" / "proto" / "contract.h"
+BLE_CODEC_H = ROOT / "firmware" / "src" / "proto" / "ble_codec.h"
+GATT = ROOT / "firmware" / "src" / "ble" / "cane.gatt"
 EXPECTED_VERSION = 2
 NAN_BITS = "0x7fc00000"
+
+
+
+def check_gatt_uuids() -> list[str]:
+    """GATT 표(cane.gatt)의 128비트 UUID가 contract.h의 기준(0593xxxx-…)과 ble_codec.h의 특성 16비트 부분과 맞는지(§9.3).
+    반환: 불일치 목록. 표의 UUID 중 기준을 따르지 않는 것, ble_codec.h의 BLE_CH_*·BLE_SVC_* 중 표에 없는 것."""
+    m = re.search(r'#define\s+CANE_CONTRACT_UUID_BASE\s+"([0-9a-fA-Fx-]+)"', CONTRACT_H.read_text(encoding="utf-8"))
+    if not m:
+        return ["contract.h에 CANE_CONTRACT_UUID_BASE가 없다"]
+    base = m.group(1).lower()
+    if base.count("xxxx") != 1:
+        return [f"UUID 기준 {base}에 xxxx 자리가 하나가 아니다"]
+    pre, post = base.split("xxxx")
+    pat = re.compile(re.escape(pre) + r"([0-9a-f]{4})" + re.escape(post))
+    gatt = GATT.read_text(encoding="utf-8").lower()
+    bad = []
+    used = set()
+    for line in gatt.splitlines():
+        if line.strip().startswith("//"):
+            continue
+        for u in re.findall(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", line):
+            mm = pat.fullmatch(u)
+            if not mm:
+                bad.append(f"cane.gatt: {u}가 UUID 기준 {base}를 따르지 않는다")
+            else:
+                used.add(int(mm.group(1), 16))
+    codec = BLE_CODEC_H.read_text(encoding="utf-8")
+    for name, val in re.findall(r"\b(BLE_(?:CH|SVC)_[A-Z_]+)\s*=\s*(0x[0-9A-Fa-f]+)", codec):
+        if int(val, 16) not in used:
+            bad.append(f"ble_codec.h {name} = {val}가 cane.gatt에 없다")
+    if not used:
+        bad.append("cane.gatt에서 기준을 따르는 UUID를 하나도 찾지 못했다")
+    return bad
 
 
 def default_harness() -> Path:
@@ -145,6 +181,13 @@ def py_dec_frame(b: bytes) -> str:
             for i, st in enumerate(r.steps):
                 s += f" s{i}={st.h_0p1mm},{st.w_mm},{st.sigma_h_0p01mm},{st.flags}"
             return head + s
+        if t == uart.T_READY:
+            r = uart.decode_ready(p)
+            return head + f"sw={r.sw_version} calib={r.calib_id} pver={r.params_version}"
+        if t in (uart.T_RETRY, uart.T_CAPTURE_DONE, uart.T_ABORT, uart.T_FAIL):
+            two = t in (uart.T_ABORT, uart.T_FAIL)
+            req, why = uart.decode_req_id(p, two)
+            return head + (f"req_id={req} reason={why}" if two else f"req_id={req}")
     except uart.FrameError:
         return "REJECT"
     return head + f"len={len(p)}"
@@ -155,6 +198,27 @@ def c_reject(s: str) -> str:
 
 
 # ───────────── 벡터별 인코드 ─────────────
+
+# metrics 하네스 인자: present 비트(TLV 종류), ble_metrics_t 필드 순서, 0x0C 방향 −1·0·+1 × 상태 8개, 0x0D·0x0E·0x0F
+_MET_PRESENT = {
+    ble.MET_POSE_DROP: ("pose_drop_pm",), ble.MET_CLK_RMS: ("clk_rms_us",),
+    ble.MET_NORMAL: ("normal_us_pct", "normal_tof_pct"), ble.MET_F1: ("f1_count", "f1_mean_ms"),
+    ble.MET_F2_UNAVAIL: ("f2_unavail_pct", "f2_unavail_alerts"), ble.MET_PI_BOOT: ("pi_boots", "pi_false_boots"),
+    ble.MET_SERVO_DUTY: ("servo_duty_pm",), ble.MET_NAV_MISSED: ("nav_missed",), ble.MET_PTR_STALL: ("ptr_stall",),
+    ble.MET_PTR_SLIP: ("ptr_slip",), ble.MET_USU_ECHO: ("usu_echo_pct",), ble.MET_RESETS: ("resets",),
+    ble.MET_PI_POWER: ("pi_power",), ble.MET_PTR_DEFER: ("ptr_defer",),
+}
+
+
+def metrics_args(f: dict, rows: dict) -> list:
+    present = sum(1 << t for t, ks in _MET_PRESENT.items() if all(k in f for k in ks))
+    if rows:
+        present |= 1 << ble.MET_F2_STATUS
+    dirs = sum(1 << (d + 1) for d in rows)
+    counts = [c for d in ble.MET_F2_DIRS for c in (rows.get(d) or [0] * ble.MET_F2_STATES)]
+    return [present, *(f.get(k, 0) for k in ble.METRICS_FIELDS), dirs, *counts,
+            f.get("resets", 0), f.get("pi_power", 0), f.get("ptr_defer", 0)]
+
 
 def build_cases(g: dict):
     """(이름, python 바이트, C 인자, 기대 hex, 디코드 종류, 기대 디코드 문자열 또는 None)"""
@@ -195,6 +259,37 @@ def build_cases(g: dict):
     py = ble.encode_event_fault(f["pico_ms"], lead_int(f["fault"]))
     cases.append(("ble.event_fault_usu", py, ["event_fault", f["pico_ms"], lead_int(f["fault"])], v["hex"],
                   None, None))
+
+    v = B["event_f2_preview_down"]
+    f = v["fields"]
+    assert lead_int(f["code"]) == ble.EVT_F2_PREVIEW and f["len"] == 5
+    args = [f["pico_ms"], lead_int(f["kind"]), f["edge_mm"], f["depth_mm"]]
+    cases.append(("ble.event_f2_preview_down", ble.encode_event_f2_preview(*args), ["event_f2_preview", *args],
+                  v["hex"], None, None))
+
+    v = B["event_mode_walk"]
+    f = v["fields"]
+    assert lead_int(f["code"]) == ble.EVT_MODE
+    args = [f["pico_ms"], lead_int(f["mode"])]
+    cases.append(("ble.event_mode_walk", ble.encode_event_mode(*args), ["event_mode", *args], v["hex"], None, None))
+
+    v = B["event_hint_cold"]
+    f = v["fields"]
+    assert lead_int(f["code"]) == ble.EVT_HINT
+    args = [f["pico_ms"], lead_int(f["hint"])]
+    cases.append(("ble.event_hint_cold", ble.encode_event_hint(*args), ["event_hint", *args], v["hex"], None, None))
+
+    v = B["config_read"]
+    f = v["fields"]
+    args = [f["h0_mm"], f["pointer_on"], f["codebook_version"]]
+    cases.append(("ble.config_read", ble.encode_config(*args), ["config", *args], v["hex"], None, None))
+
+    for name in ("metrics_all", "metrics_session2"):
+        v = B[name]
+        f = dict(v["fields"])
+        rows = {int(d): r for d, r in (f.pop("f2_status", None) or {}).items()}
+        m = dict(f, f2_status=rows) if rows else dict(f)
+        cases.append((f"ble.{name}", ble.encode_metrics(m), ["metrics", *metrics_args(f, rows)], v["hex"], None, None))
 
     for name in ("f3_result_v3", "f3_result_v3_no_ref"):
         v = B[name]
@@ -260,6 +355,28 @@ def build_cases(g: dict):
             cargs += [s.h_0p1mm, s.w_mm, s.sigma_h_0p01mm, s.flags]
             exp += f" s{i}={s.h_0p1mm},{s.w_mm},{s.sigma_h_0p01mm},{s.flags}"
         cases.append((f"uart.{name}", py, cargs, v["hex"], "frame", exp))
+
+    # 세션 3: 짧은 페이로드(READY, RETRY·CAPTURE_DONE, ABORT·FAIL, HALT)
+    v = U["ready"]
+    f = v["fields"]
+    seq = seq_of(v["hex"])
+    py = uart.encode_frame(uart.T_READY, seq, uart.encode_ready(f["sw_version"], f["calib_id"], f["params_version"]))
+    cases.append(("uart.ready", py, ["ready", seq, f["sw_version"], f["calib_id"], f["params_version"]], v["hex"], "frame",
+                  f"type=0x81 seq={seq} sw={f['sw_version']} calib={f['calib_id']} pver={f['params_version']}"))
+    for name in ("retry", "capture_done", "abort_timeout", "fail"):
+        v = U[name]
+        f = v["fields"]
+        seq = seq_of(v["hex"])
+        t = lead_int(f["type"])
+        why = lead_int(f["reason"]) if "reason" in f else None
+        py = uart.encode_frame(t, seq, uart.encode_req_id(f["req_id"], why))
+        cargs = ["reqid", t, seq, f["req_id"]] + ([why] if why is not None else [])
+        exp = f"type=0x{t:02X} seq={seq} req_id={f['req_id']}" + (f" reason={why}" if why is not None else "")
+        cases.append((f"uart.{name}", py, cargs, v["hex"], "frame", exp))
+    v = U["halt"]
+    seq = seq_of(v["hex"])
+    cases.append(("uart.halt", uart.encode_frame(uart.T_HALT, seq, b""), ["empty", uart.T_HALT, seq], v["hex"], "frame",
+                  f"type=0x20 seq={seq} len=0"))
 
     v = g["log"]["imu_record"]
     f = v["fields"]
@@ -347,6 +464,21 @@ def main(argv=None):
             fails.append(f"_superseded.{name}: 현재 인코더가 이 옛 바이트를 냈다")
         rows.append((f"_superseded.{name}", "거부" if rejected else "받아들임!",
                      "미출력" if not_emitted else "출력함!", "-"))
+
+    # config 쓰기 검사: Python check_config ↔ C ble_config_check ↔ 기대
+    for i, cs in enumerate(g["ble"]["config_write_checks"]["cases"]):
+        wb = bytes.fromhex(cs["hex"])
+        rc = ble.check_config(wb)
+        py_d = "OK" if rc == ble.CFG_OK else f"REJECT {rc}"
+        c_d = h.run("dec", "config", norm_hex(cs["hex"]).replace(" ", ""))
+        ok = py_d == c_d == cs["expect"]
+        if not ok:
+            fails.append(f"ble.config_write_checks[{i}] {cs['hex']}: Python {py_d}, C {c_d}, 기대 {cs['expect']}")
+        rows.append((f"ble.config_write_checks[{i}]", py_d == cs["expect"], c_d == cs["expect"], "-"))
+
+    gatt_bad = check_gatt_uuids()   # §9.3 UUID: GATT 표 ↔ 합의 기준
+    fails.extend(gatt_bad)
+    rows.append(("gatt_uuids(cane.gatt ↔ contract.h)", not gatt_bad, "-", "-"))
 
     print(f"{'벡터':40} {'Python':7} {'C':7} 디코드")
     for name, a, b, d in rows:

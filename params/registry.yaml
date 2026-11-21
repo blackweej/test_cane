@@ -21,6 +21,21 @@
 #           12 = 위 초음파 M11 실측(2026-11-11, 사용자 결정): USU.NOECHO_HOLD prov 38 → v 50 ms(실측 99.9 백분위 46.8 ms + 상승 지연 2.2 ms),
 #                US.FRAME 80 → 95 ms(최종 v3 §6.2의 80 ms와 다름, 명세 §13 #49), 따라서 US.RATE·USU.RATE 12.5 → 10.526 Hz, GND.LAMBDA_US 0.984 → 0.981.
 #              메모만 바꾼 키: USU.ALIVE_T(prov 2 → 3 ms, 실측 상승 지연), USU.MODEL, USU.X_MAX
+#           13 = 세션 1(2026-11-18): 새 키 GND.HREF_RANGE {0.5, 1.6} m(명세 §5.4), STILL.FLIP_VZ −0.9(명세 §4.5)는 명세의 수치를 키로 옮김.
+#              새 키 VIB.F1_RHYTHM(값 null, 임시값 [제안]: F1 연속 리듬, 확정 필요), FLT.DIST_EVENT_T 1 s(명세 §6.1 I6의 1 s),
+#              SYS.TICK 20 ms(명세 §2.3), SYS.BTN_SHORT_MAX 1 s(명세 §5.2)는 명세의 수치를 키로 옮김.
+#              값이 바뀐 기존 키 없음.
+#              메모만 바꾼 키: US.BETA(D1 지면 판정 u*의 β_eff로도 씀, 명세 식 5-1a)
+#           14 = 부호표(2026-11-19 사용자 결정): VIB.CODE_BITS {4, 5} 확정값을 뺐다(4–5비트 결정 철회) → VIB.CODE_LEN(값 null, 임시 max 10칸).
+#              새 키 VIB.SLOT(값 null, 임시 on 120 · gap 130 ms). VIB.CODEBOOK null → 1(패턴 담당 카탈로그 2026-11-05).
+#           15 = 개발 세션 2(F3 길찾기 + BLE, 2026-11-19). 새 키: F3.SERVO_HYST_T 1 s(로직 §5.5 "반대 방향 1 s 안"),
+#                F3.NAV_INPUT_PERIOD 1 s(명세 §9.3 "1 Hz를 넘는 쓰기는 마지막 것만"), F3.SERVO_DUTY_WIN {60 s, ×2}(명세 §6.4),
+#                PTR.ENC_I2C_HZ(prov 400 kHz), PTR.ENC_POLL(prov 2 ms, 명세 §6.4 "예: 2 ms"),
+#                BLE.PERIODS {nav_status 1 s, metrics 60 s}(명세 §9.3), BLE.MTU 247(명세 §9.3), BLE.ADV_INT(prov), BLE.NAME(prov),
+#                F3.OFFSET_DEG_FACTOR 2(명세 §6.4 표), PTR.ENC_DIR(prov +1), PTR.ENC_I2C_ADDR(prov 0x36, AS5600L이면 0x40).
+#              값을 넓힌 키: PTR.PINS에 enc_sda GP4·enc_scl GP5(옛 메모 "I²C0(GP4/5)"를 값으로, SDK io_bank0.h 698·834행 I2C0 기능 확인).
+#           16 = 개발 세션 3 벤치 부분(2026-11-22). 새 키 PI.PINS {alive GP14, capture GP15}(명세 §9.2 GPIO 셋의 핀을 키로 옮김).
+#              값이 바뀐 기존 키 없음.
 # 코드는 이 파일에서 생성한 상수만 쓴다(직접 숫자 금지). 생성 규칙은 아래 meta.codegen.
 #
 # 갱신 절차 (설계 문서 §11.1):
@@ -30,7 +45,7 @@
 #   4. tools/gen_params.py를 돌려 생성 파일을 갱신하고 함께 커밋한다(생성 파일 손편집 금지).
 
 meta:
-  registry_version: 12
+  registry_version: 16
   source_doc: "스마트 지팡이 — 최종 설계 문서 v3 §11 (10-31), 나머지는 v2 §11, rev 24 §11"
   companion_file: "params/f2_nosing_params.yaml (Pi 측정 전용, 별도 버전. RESULT v3에 그 버전이 실린다)"
   status_codes:
@@ -292,8 +307,8 @@ keys:
     unit: deg
     status: estimated
     how: "M10 (α = 20·25·30°, 수평 막대)"
-    note: "미공개. 40 kHz, 지름 16 mm 피스톤 가정 추정. 요구 ≤ 15°"
-    affects: [US.R_GROUND, F1 높이 폭, 최종 부품 확정]
+    note: "미공개. 40 kHz, 지름 16 mm 피스톤 가정 추정. 요구 ≤ 15°. D1(명세 식 5-1a, 2026-11-18 반영): 지면 판정 광선 u*의 β_eff로도 쓴다. 반증 명세 §13 #47"
+    affects: [US.R_GROUND, F1 높이 폭, 지면 판정 u*(D1), 최종 부품 확정]
   US.R_GROUND:
     v: 1.27
     unit: m
@@ -852,6 +867,13 @@ keys:
     new: true
     origin: "h_ref = NORMAL 구간 장기 중앙값(설계 §9.2) 구현용 히스토그램 폭"
     affects: [h_ref 분해능]
+  GND.HREF_RANGE:
+    v: {lo: 0.5, hi: 1.6}
+    unit: "m, m"
+    status: assumed
+    new: true
+    origin: "명세 §5.4 'GND.HREF_BIN 폭 히스토그램(0.5–1.6 m)'. 세션 1(2026-11-18)에서 코드가 쓰도록 키로 옮겼다"
+    affects: [h_ref 범위, 히스토그램 크기(GE_HREF_BINS_MAX)]
   STILL.TH:
     v: null
     prov: null
@@ -909,6 +931,13 @@ keys:
     origin: "온도 모델 제거에 따른 대체[제안]"
     note: "게이트에 거부된 후보가 이 횟수만큼 연속으로 서로 일치(차이 ≤ 게이트 폭)하면 실제 변화로 보고 받는다. 한 번의 느린 회전(버스 선회)은 다음 정지에서 같은 값으로 반복되기 어렵다"
     affects: [바이어스 추종, 오염 위험]
+  STILL.FLIP_VZ:
+    v: -0.9
+    unit: none
+    status: assumed
+    new: true
+    origin: "명세 §4.5 ② '세계 좌표 비력 방향 v_z ≤ −0.9(뒤집힘)이면 재정렬하지 않고 로그'. 세션 1(2026-11-18)에서 코드가 쓰도록 키로 옮겼다"
+    affects: [중력 재정렬 거부]
   STILL.REAPPLY_T:
     v: 1.0
     unit: s
@@ -1181,6 +1210,12 @@ keys:
     status: open
     new: true
     origin: "로직 §5.3 '오프셋 유효'의 정의가 없음"
+  F3.OFFSET_DEG_FACTOR:
+    v: 2
+    unit: none
+    status: confirmed
+    new: true
+    origin: "명세 §6.4 내비 상태 표 'VALID_SD < √P ≤ 2·VALID_SD → DEG', '√P > 2·VALID_SD → IDLE'의 배수 2. 세션 2에서 숫자를 키로 옮김"
   F3.SIGMA_CHI_SCALE:
     v: 1.0
     unit: none
@@ -1214,6 +1249,25 @@ keys:
     status: confirmed
     new: true
     origin: "로직 §5.5 (반대 방향 1 s 안 재구동은 7°)"
+  F3.SERVO_HYST_T:
+    v: 1.0
+    unit: s
+    status: confirmed
+    new: true
+    origin: "로직 §5.5 '반대 방향 1 s 안 재구동은 7°'의 1 s(명세 §6.4 포인터 게이트 '직전 구동과 반대 방향이고 1 s 안이면'). 세션 2에서 숫자를 키로 옮김"
+  F3.NAV_INPUT_PERIOD:
+    v: 1.0
+    unit: s
+    status: confirmed
+    new: true
+    origin: "명세 §9.3 '1 Hz를 넘는 쓰기는 마지막 것만 쓴다', ADR-010(nav_input 1 Hz). 앞 관측에서 이만큼 지나기 전에 온 nav_input은 보관만 하고(더 새것이 오면 덮음) 이 간격이 차면 마지막 것을 쓴다[해석]"
+  F3.SERVO_DUTY_WIN:
+    v: {window: 60, backoff: 2}
+    unit: "s, none"
+    status: confirmed
+    new: true
+    origin: "명세 §6.4 '60 s 이동 창 듀티가 F3.SERVO_DUTY_MAX를 넘으면 최소 간격을 두 배로 늘리고 로그'. 세션 2에서 숫자를 키로 옮김"
+    note: "f1_nav의 듀티는 자기 명령의 예상 구동 시간(|Δθ|/min(PTR.SPEED, PTR.SLEW) + PTR.HOLD_PULSE)으로 센다[해석]: 재생이 실기 엔코더 없이 같은 게이트를 다시 만들게. 실제 듀티는 metrics 0x07과 ACT 레코드(T2-4.5)"
   F3.SERVO_MIN_INT:
     v: {walk: 1.0, stop: 0.3}
     unit: s
@@ -1267,21 +1321,34 @@ keys:
     new: true
     origin: "v3 §2.1 판매처 기준 상한(제품마다 다름, VERIFY)"
     affects: [VIB.SUPPLY]
-  VIB.CODE_BITS:
-    v: {min: 4, max: 5}
-    unit: bits
-    status: confirmed
-    new: true
-    origin: "v3 §5.4, §11.2 (10-31 결정: 이산 알림은 4–5비트 이진 부호. 비트↔펄스 대응과 부호표는 패턴 담당)"
-    affects: [부호 공간(약 13개 필요), 결과 전달 시간]
-  VIB.CODEBOOK:
+  VIB.CODE_LEN:
     v: null
+    prov: {max: 10}
+    prov_why: "패턴 담당 카탈로그(2026-11-05)의 가장 긴 부호가 10칸(12번 단 수, 보류)이고 쓰는 부호는 8칸까지다. 칸 250 ms(VIB.SLOT)면 8칸 2.0 s, 10칸 2.5 s"
+    unit: slots
+    status: pending
+    renamed_from: VIB.CODE_BITS
+    origin: "2026-11-19 사용자 결정: 10-31의 '4–5비트 이진 부호'(VIB.CODE_BITS {4, 5})를 뺐다. 카탈로그의 칸 모델('1' 진동, '0' 쉼)을 쓴다"
+    how: "H3 (T2-5.1)"
+    affects: [VIB_SEG_MAX(2·max − 1 이하, 정적 단언), 결과 전달 시간]
+  VIB.SLOT:
+    v: null
+    prov: {on: 120, gap: 130}
+    prov_why: "[2026-11-19 사용자 지시로 정한 임시값] 칸 하나 = on + gap = 250 ms. '1'은 칸 앞 on 동안 켜고 gap은 끈다(이어진 1이 따로 셀 수 있는 펄스가 되게, 카탈로그 12번 비고 '1을 N개 울립니다'). '0'은 칸 전체 꺼짐. on 120 ms는 VIB.MIN.on 80 이상이고 F1 리듬 펄스(VIB.F1_RHYTHM.on 80)보다 1.5배 길어 손에 다르게 느껴지게, gap 130 ms는 VIB.MIN.off 120 이상"
+    unit: ms
+    status: pending
+    new: true
+    origin: "패턴 담당 카탈로그(2026-11-05)는 칸의 길이를 적지 않았다"
+    how: "H3 (T2-5.1: 펄스 수 세기, 쉼 칸 구분)"
+    affects: [모든 부호 길이, F4.GAP과 부호 안 쉼의 구분]
+  VIB.CODEBOOK:
+    v: 1
     unit: version
     status: open
     new: true
-    origin: "v3 §11.2. 패턴 담당이 정한다(H3). 비어 있으면 haptic_table은 빈 표, hp_play는 로그만"
+    origin: "v3 §11.2. 패턴 담당이 정한다. 1 = 패턴 담당 '진동 패턴 카탈로그'(2026-11-05)를 firmware/src/haptic/haptic_table.c에 넣은 판(2026-11-19). 카탈로그 1·2(F1)·12(단 수)와 새 기능 5·8·9·10·15·16은 아직 넣지 않았다(명세 §6.7)"
     how: "H3 (F1 경보·하강 식별 ≥ 95 %, 나머지 ≥ 85 %, 혼동 > 5 %면 재설계)"
-    note: "null이어도 FAULT(PARAM_MISSING)를 내지 않는다. 부호표는 S7에서 채우는 데이터라 '값 없음'이 정상 상태다. 대신 부팅 CFG에 '부호표 없음'을 남기고 앱에 버전 0을 알린다"
+    note: "표를 고치면 버전을 올린다. 부팅 CFG와 config read(0x03)로 앱에 알린다. 0은 부호표 없음(§13 #37)"
     affects: [앱 부호 연습 화면, out_arb 재생]
   VIB.RISE:
     v: null
@@ -1311,6 +1378,17 @@ keys:
     new: true
     how: "H3 (안대 착용 정안인 → 시각장애인)"
     affects: [부호 길이, 정지 판정 표본]
+
+  VIB.F1_RHYTHM:
+    v: null
+    prov: {on: 80, off_near: 120, off_far: 600, x_near: 0.5, x_far: 2.0}
+    prov_why: "[제안, 세션 1 2026-11-18] 패턴 담당이 정하기 전 임시. 명세 §6.7은 'HP_F1_ALERT = 부호 아닌 연속 리듬, 가까울수록 빨라짐, param = x_alarm'까지만 정했다. 켜짐 = VIB.MIN.on, 가장 가까울 때 꺼짐 = VIB.MIN.off, x_far(F1.BAND.x_max)에서 꺼짐 600 ms(초당 약 1.5회), x_near 0.5 m와 x_far 사이 선형. 600 ms·0.5 m는 근거 없는 출발값이다. 값이 없으면 F1 판정이 나도 진동이 나가지 않아(규칙 10) 임시값을 둔다. HP_F1_REMIND는 켜짐 한 번(on)"
+    unit: "ms, ms, ms, m, m"
+    status: open
+    new: true
+    origin: "명세 §6.7 haptic_patterns 표 HP_F1_ALERT·HP_F1_REMIND"
+    how: "H3 (F1 경보 식별 ≥ 95 %), 패턴 담당"
+    affects: [F1 경보 리듬, F1 지연(첫 펄스는 즉시)]
 
   # ─────────────────────────── 11.8 Pi, 전원, 시스템 ───────────────────────────
   BAT.STAGES:
@@ -1380,6 +1458,12 @@ keys:
     status: assumed
     new: true
     origin: "설계 §2.2 '소프트웨어 디바운스'"
+  SYS.BTN_SHORT_MAX:
+    v: 1.0
+    unit: s
+    status: assumed
+    new: true
+    origin: "명세 §5.2 버튼 [제안] '짧게(< 1 s) = 측정'의 1 s를 키로 옮김. 눌림·뗌을 받아들인(디바운스 끝) 시각의 차로 잰다"
   SYS.BTN_PIN:
     v: GP6
     unit: none
@@ -1387,6 +1471,12 @@ keys:
     new: true
     origin: "명세 §5.2 '디지털 택트 버튼 하나(GP6, 최종 v3 §2.1 확정)'"
     note: "눌림 극성(풀업·접지 쪽 스위치 가정)은 회로 VERIFY"
+  SYS.TICK:
+    v: 20
+    unit: ms
+    status: confirmed
+    new: true
+    origin: "명세 §2.3 '20 ms 틱은 부팅 후 k·20 ms에 걸리고, 알고리즘에는 k·20 ms를 now로 준다', §5.1 sched"
   SYS.LOG_STATS_T:
     v: 1.0
     unit: s
@@ -1408,6 +1498,35 @@ keys:
     status: open
     new: true
     origin: "설계 §8.3"
+  BLE.PERIODS:
+    v: {nav_status: 1.0, metrics: 60}
+    unit: s
+    status: confirmed
+    new: true
+    origin: "명세 §9.3 'nav_status notify 1 Hz', 'metrics 1분마다 notify', ADR-010(평소 트래픽 nav_input 1 Hz + nav_status 1 Hz + 사건). 세션 2에서 숫자를 키로 옮김"
+  BLE.MTU:
+    v: 247
+    unit: bytes
+    status: confirmed
+    new: true
+    origin: "명세 §9.3 'MTU 247 요청'. 주변기기(지팡이)는 MTU 교환을 먼저 걸 수 없고 폰의 요청에 이 값으로 답한다(BTstack HCI_ACL_PAYLOAD_SIZE = MTU + L2CAP 머리 4 B)"
+  BLE.ADV_INT:
+    v: null
+    prov: {min: 100, max: 200}
+    prov_why: "광고 간격. 원본에 없다. 폰이 수 초 안에 찾고, 광고가 코어1 무선 처리 부하를 크게 늘리지 않을 값[제안]. 연결 중에는 광고하지 않는다"
+    unit: ms
+    status: open
+    new: true
+    origin: "세션 2 ble_svc"
+    how: "T1-4.9 (BLE 차단 시간)와 함께"
+  BLE.NAME:
+    v: null
+    prov: "CANE"
+    prov_why: "광고 이름(스캔 응답). 앱은 서비스 UUID(Navigation 0100)로 찾는다고 가정한다[합의 필요]. 원본에 없다"
+    unit: none
+    status: open
+    new: true
+    origin: "세션 2 ble_svc"
   IDLE.MON:
     v: {period: 0.5, dr: 0.2, zones: 2, frames: 2, tilt_max: 60, rebase: 10}
     unit: "s, m, -, -, deg, s"
@@ -1447,6 +1566,12 @@ keys:
     status: assumed
     new: true
     origin: "로직 §9"
+  FLT.DIST_EVENT_T:
+    v: 1.0
+    unit: s
+    status: assumed
+    new: true
+    origin: "명세 §6.1 I6 감시('IDLE이 아닌 동안 1 s마다 처리한 거리 사건 수가 0이면 FAULT')의 1 s를 키로 옮김. [해석] 초음파 채널마다도 적용: 그 채널 핑이 이 시간 동안 하나도 없으면(순차 발사 정지) 그 채널 무효(규칙 10). ToF는 FLT.TOF_NOFRAME"
   FLT.TOF_NOFRAME:
     v: 3
     unit: periods
@@ -1493,6 +1618,13 @@ keys:
     unit: s
     status: confirmed
     how: "M13 강제 차단 100회"
+  PI.PINS:
+    v: {alive: GP14, capture: GP15}
+    unit: none
+    status: assumed
+    new: true
+    origin: "명세 §9.2 GPIO 셋(최종 v3 §2.2): GP14 ← Pi GPIO24 살아있음(높음 = 살아 있음), GP15 ← Pi GPIO23 촬영 펄스(노출마다)"
+    note: "세션 3. 극성은 명세 문장대로(살아있음 high, 펄스 상승). Pi 4 gpio-poweroff 오버레이 극성 VERIFY(명세 §11 종료)"
   PI.FAULT_RETRY:
     v: 2.0
     unit: s
@@ -1618,12 +1750,38 @@ keys:
     note: "서보는 자기 내부 위치 제어로 움직이고, 엔코더는 실제 출력각을 따로 재서 도착 확인·보정·걸림·밀림 감지에 쓴다. 엔코더 후보 AS5600급(기억값, VERIFY)"
     affects: [PTR.*, PWR.PTR_ACTIVE, 무게 예산, F3 표시 범위]
   PTR.PINS:
-    v: {pwm: GP12, enc_bus: I2C0}
+    v: {pwm: GP12, enc_bus: I2C0, enc_sda: GP4, enc_scl: GP5}
     unit: none
     status: assumed
     new: true
     origin: "설계 §2.2 서보 GP12 그대로. 엔코더는 I²C0(GP4/5) 단독"
-    note: "옛 DC 모터 안에서 쓰던 GP28은 v2부터 위 초음파 트리거(USU.PINS.trig)다"
+    note: "옛 DC 모터 안에서 쓰던 GP28은 v2부터 위 초음파 트리거(USU.PINS.trig)다. enc_sda·enc_scl은 registry v15에서 옛 메모 'I²C0(GP4/5)'를 값으로 옮겼다(남는 GPIO가 GP4·5뿐, pico-sdk 2.3.1 io_bank0.h 698·834행: GPIO4 I2C0_SDA, GPIO5 I2C0_SCL). 최종 v3 §2.2 표 대조 VERIFY"
+  PTR.ENC_I2C_HZ:
+    v: null
+    prov: 400000
+    prov_why: "AS5600은 Fast-mode Plus(SCL 최대 1 MHz, ams 데이터시트 v1-06 10쪽)까지 되지만 엔코더 배선 길이·풀업이 정해지지 않아 Fast-mode 400 kHz로 둔다[제안]. 2바이트 판독 약 0.1 ms"
+    unit: Hz
+    status: open
+    new: true
+    origin: "세션 2 ptr_drv(엔코더 I²C0 단독)"
+  PTR.ENC_I2C_ADDR:
+    v: null
+    prov: 0x36
+    prov_why: "AS5600(무변형) 7비트 주소 0x36(2차 자료: 오픈 드라이버·모듈 설명서. ams AS5600 데이터시트 DS000365 대조 VERIFY). AS5600L이면 0x40(ams AS5600L 데이터시트 rev 1-12 'slave address of the AS5600L is 0x40', 프로그램으로 바꿀 수 있음). 'AS5600급'이라 실제 부품이 정해지면 값으로 바꾼다"
+    unit: none
+    status: open
+    new: true
+    origin: "세션 2 ptr_drv. 부품(AS5600 / AS5600L)에 따라 다르다"
+    how: "T1-1.22 (엔코더 읽힘: 이 주소에서 ACK와 STATUS MD = 1)"
+  PTR.ENC_POLL:
+    v: null
+    prov: 2
+    prov_why: "명세 §6.4 '구동 중에는 20 ms 틱보다 촘촘히(하드웨어 알람, 예: 2 ms) 읽어 도착과 걸림을 판단'. 판독은 out_arb 문맥(코어1 메인 루프)에서 하므로 이 간격은 하한이고, ToF 판독(TOF.READ_T) 동안은 늦어진다"
+    unit: ms
+    status: open
+    new: true
+    origin: "명세 §6.4 엔코더 판독"
+    affects: [도착·걸림 판정 지연]
   PTR.RANGE:
     v: {min: -90, max: 90}
     unit: deg
@@ -1653,6 +1811,15 @@ keys:
     new: true
     origin: "포인터가 손잡이 정면을 가리킬 때의 엔코더 읽음. 자석 장착 각이 임의라 기구 조립 뒤 한 번 잰다"
     how: "조립 뒤 정면 지그"
+  PTR.ENC_DIR:
+    v: null
+    prov: 1
+    prov_why: "엔코더 원값이 늘 때 포인터가 도는 방향. +1 = 위에서 볼 때 시계방향(오른쪽, θ_cmd 양수 쪽). AS5600은 DIR 핀이 GND면 위에서 볼 때 시계방향 회전에 각이 는다(ams 데이터시트 v1-06 30쪽). 자석·칩을 어느 쪽에 다느냐로 뒤집히므로 벤치 세 점 보정(PTR.MAP)과 함께 확인한다"
+    unit: none
+    status: open
+    new: true
+    origin: "세션 2 ptr_drv (식 6-11 θ_enc의 부호)"
+    how: "S4 벤치(T1-4.3 앞, 엔코더로 −90·0·+90°)"
   PTR.ENC_BITS:
     v: 12
     unit: bits

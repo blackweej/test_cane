@@ -42,3 +42,27 @@ size_t event_encode_fault(uint8_t out[EVENT_MAX_LEN], uint32_t pico_ms, uint8_t 
 #endif
     return event_encode(out, EVT_FAULT, pico_ms, &fault, 1);
 }
+
+size_t event_encode_f2_preview(uint8_t out[EVENT_MAX_LEN], uint32_t pico_ms, uint8_t kind, uint16_t edge_mm,
+                               int16_t depth_mm) {
+    uint8_t c[5];
+    c[0] = kind;
+    pb_put_u16(c + 1, edge_mm);
+    pb_put_u16(c + 3, (uint16_t)depth_mm);
+    return event_encode(out, EVT_F2_PREVIEW, pico_ms, c, sizeof c);
+}
+
+size_t event_encode_mode(uint8_t out[EVENT_MAX_LEN], uint32_t pico_ms, uint8_t mode) {
+    return event_encode(out, EVT_MODE, pico_ms, &mode, 1);
+}
+
+size_t event_encode_hint(uint8_t out[EVENT_MAX_LEN], uint32_t pico_ms, uint8_t hint) {
+#if CANE_CONTRACT_HINT
+    return event_encode(out, EVT_HINT, pico_ms, &hint, 1);
+#else
+    (void)out;
+    (void)pico_ms;
+    (void)hint;
+    return 0;
+#endif
+}

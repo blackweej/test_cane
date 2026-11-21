@@ -3,9 +3,10 @@
 #ifndef CANE_CORE1_DIST_US_H
 #define CANE_CORE1_DIST_US_H
 
-#include "us_seq.h"
+#include "us_decode.h"
 
-void dist_us_log(const us_frame_t *f);
-void dist_usu_log(const us_frame_t *f);
+/* t_trig = 그 채널 트리거 시각(레코드 t). 표본은 us_down_sample·us_up_sample 결과(판정 경로와 같은 값) */
+void dist_us_log(uint64_t t_trig, const us_sample_t *s);
+void dist_usu_log(uint64_t t_trig, const us_sample_t *s);
 
 #endif

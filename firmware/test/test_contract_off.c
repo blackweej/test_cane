@@ -6,7 +6,8 @@
 #include "events.h"
 
 #if CANE_CONTRACT_F1_CHANNEL_BITS || CANE_CONTRACT_NAV_STATUS_SEQ_ECHO || CANE_CONTRACT_F2_FAIL_CODES || \
-    CANE_CONTRACT_FAULT_USU_VIB || CANE_CONTRACT_NAV_OFF_ROUTE || CANE_CONTRACT_HINT
+    CANE_CONTRACT_FAULT_USU_VIB || CANE_CONTRACT_NAV_OFF_ROUTE || CANE_CONTRACT_HINT ||                    \
+    CANE_CONTRACT_CODEBOOK_VERSION || CANE_CONTRACT_METRICS_EXT
 #error "이 시험은 합의 매크로를 모두 끈 빌드여야 한다"
 #endif
 
@@ -38,5 +39,21 @@ int main(void) {
     uint8_t in[NAV_INPUT_LEN] = {0x2A, 0x06, 0x80, 0x02, NAV_STATE_OFF_ROUTE, 0xE8, 0x05, 0x79, 0x00, 0x09, 0x04, 0xB7};
     nav_input_t v;
     check("nav_state 4 → 0", nav_input_decode(in, sizeof in, &v) == 0 && v.nav_state == NAV_STATE_IDLE);
+
+    check("HINT 0x41 보내지 않음", event_encode_hint(b, 1, HINT_COLD) == 0 && event_encode_hint(b, 1, HINT_PAIR_WINDOW) == 0);
+
+    uint8_t t[BLE_METRICS_MAX_LEN];
+    ble_config_t c = {0, 1, 1};
+    n = ble_config_encode(t, sizeof t, &c);
+    check("config 0x03(부호표 버전) 보내지 않음", n == 3 && t[0] == BLE_CFG_POINTER);
+
+    ble_metrics_t m;
+    memset(&m, 0, sizeof m);
+    m.present = 0xFFFEu;   /* 0x01–0x0F 모두 */
+    m.f2_dir_present = 0x7u;
+    n = ble_metrics_encode(t, sizeof t, &m);
+    int last = 0;
+    for (size_t i = 0; i + 1 < n; i += 2u + t[i + 1]) last = t[i];
+    check("metrics 0x0A까지만", n > 0 && last == BLE_MET_PTR_SLIP);
     return fails ? 1 : 0;
 }

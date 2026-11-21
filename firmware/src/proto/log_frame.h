@@ -19,7 +19,7 @@ enum {
     LK_IMU = 0x01, LK_US = 0x02, LK_TOF = 0x03, LK_ACT = 0x04, LK_TEMP = 0x05, LK_PTR = 0x06,
     LK_EVT = 0x10, LK_CORE = 0x11, LK_LABEL = 0x12, LK_CFG = 0x13,
     LK_BLE_IN = 0x20, LK_BTN = 0x21, LK_UART_IN = 0x22, LK_ALIGN = 0x23, LK_DECISION = 0x24, LK_MEAS = 0x25,
-    LK_VIBW = 0x26,
+    LK_VIBW = 0x26, LK_NAV = 0x27, LK_GPIO_IN = 0x28,
     LK_TEXT = 0x43,
 };
 
@@ -84,6 +84,7 @@ size_t log_evt_payload(uint8_t out[LOG_EVT_PAYLOAD_LEN], uint8_t src, uint8_t pr
 enum {
     LOG_BUILD_LOG_USB = 1u << 0, LOG_BUILD_LOG_DECISION = 1u << 1, LOG_BUILD_BLE_BACKGROUND = 1u << 2,
     LOG_BUILD_FLASH_STOP_IDLE = 1u << 3, LOG_BUILD_CAL_SVC = 1u << 4, LOG_BUILD_VIB_CHECK = 1u << 5,
+    LOG_BUILD_LOG_WAIT_HOST = 1u << 6,   /* 판정 시작 전에 기록 포트를 기다림(재생 검증, 시험 3 층 4) */
 };
 enum {  /* 재부팅 원인: POWMAN CHIP_RESET의 HAD_* 비트에서 (pico-sdk 2.3.1 hardware/regs/powman.h) */
     LOG_REBOOT_UNKNOWN = 0, LOG_REBOOT_POR = 1, LOG_REBOOT_BOR = 2, LOG_REBOOT_RUN_PIN = 3, LOG_REBOOT_WATCHDOG = 4,
@@ -109,5 +110,59 @@ size_t log_ble_in_payload(uint8_t out[LOG_PAYLOAD_MAX], uint16_t char_uuid16, co
 size_t log_btn_payload(uint8_t out[LOG_BTN_PAYLOAD_LEN], uint8_t button, uint8_t pressed);
 
 /* 0x22 UART_IN, 0x12 LABEL, 0x43 TEXT는 원 바이트·UTF-8을 그대로 페이로드로 쓴다(≤ 255 B, 넘으면 호출자가 나눈다). */
+
+/* 0x23 ALIGN (§5.3 재생 결정성) [제안, §13 #52]: 거리 사건 id u32, 결과 u8, 대기 µs u16, 자세 q f32×4 (w, x, y, z), epoch u16.
+ *   사건 id = 채널 << 30 | (원 레코드 t mod 2³⁰). 채널 0 아래 초음파·1 위 초음파(원 레코드 = 그 채널 US 레코드, t = 트리거),
+ *   2 ToF(원 레코드 = TOF 레코드, t = INT 엣지). 결과 0 OK(자세 = 조회 결과), 1 DROPPED(버림, 자세 0),
+ *   2 NOPOSE(IMU 무효: 조회 없이 비상 경로, 자세 0), 3 OVERFLOW(대기 칸이 차서 받지 못함: 판정·건강 어디에도 넣지 않음).
+ *   레코드 t = 그 사건을 처리한 코어1 루프 시각(재생의 틱 배치, §12.3) */
+#define LOG_ALIGN_PAYLOAD_LEN 25
+enum { LOG_ALIGN_OK = 0, LOG_ALIGN_DROPPED = 1, LOG_ALIGN_NOPOSE = 2, LOG_ALIGN_OVERFLOW = 3 };
+#define LOG_ALIGN_CH_CAPTURE 3   /* [제안, 세션 3] 촬영 펄스(GP15): t_src = 펄스 시각, 원 레코드 없음 */
+#define LOG_ALIGN_ID(ch, t_src) (((uint32_t)(ch) << 30) | (uint32_t)((t_src) & 0x3FFFFFFFu))
+size_t log_align_payload(uint8_t out[LOG_ALIGN_PAYLOAD_LEN], uint32_t ev_id, uint8_t result, uint16_t wait_us,
+                         const float q[4], uint16_t epoch);
+
+/* 0x24 DECISION: 거리 사건 id u32, 표본 번호 u8, judge 분류 u8, F1 양성 u8 (CANE_LOG_DECISION일 때만) */
+#define LOG_DECISION_PAYLOAD_LEN 7
+size_t log_decision_payload(uint8_t out[LOG_DECISION_PAYLOAD_LEN], uint32_t ev_id, uint8_t sample, uint8_t cls,
+                            uint8_t f1_pos);
+
+/* 0x26 VIBW: 재생한 hp_id u8, param i32, 끊김 여부 u8 */
+#define LOG_VIBW_PAYLOAD_LEN 6
+size_t log_vibw_payload(uint8_t out[LOG_VIBW_PAYLOAD_LEN], uint8_t hp_id, int32_t param, uint8_t cut);
+
+/* 0x27 NAV [제안, 세션 2]: F3 관측 하나(nav_input을 관측으로 다룬 틱마다, 약 1 Hz). T3-2.11 오프셋 정확도의 입력.
+ *   θ_center f32 (°, 없으면 NaN), z = wrap180(χ − θ_center) f32 (°, 없으면 NaN), 갱신 뒤 ô f32 (°, 없으면 NaN),
+ *   √P f32 (°, 오프셋 없으면 NaN), nav_input 순번 u8, 게이트 비트 u8 (F3N_G_*, 0 = 열림), 갱신함 u8, 내비 상태 u8.
+ *   레코드 t = 그 틱의 명목 시각 */
+#define LOG_NAV_PAYLOAD_LEN 20
+size_t log_nav_payload(uint8_t out[LOG_NAV_PAYLOAD_LEN], float theta_center_deg, float z_deg, float off_deg, float sd_deg,
+                       uint8_t seq, uint8_t gate, uint8_t used, uint8_t state);
+
+/* 0x25 MEAS (§10.2, 최종 v3 §9.1) [제안, 세션 3 배치]: CAPTURE_REQ·POSES·RESULT 페이로드 원문을 길이 u8 앞에 붙여 차례로
+ *   (없으면 길이 0), 판정한 균일성 u8 (0 균일, 1 심함, 2 판정 불가, 0xFF 판정 안 함), 비교 단계 i8 (−128 비교 없음).
+ *   측정 하나가 끝날 때 한 번. 최대 1 + 28 + 1 + 62 + 1 + 66 + 2 = 161 B */
+size_t log_meas_payload(uint8_t out[LOG_PAYLOAD_MAX], const uint8_t *req, size_t req_len, const uint8_t *poses,
+                        size_t poses_len, const uint8_t *result, size_t result_len, uint8_t unif, int8_t level);
+
+/* 0x28 GPIO_IN [제안, 세션 3]: 핀 u8 (GPIO 번호), 값 u8. 판정에 쓰는 입력 핀이 바뀔 때(Pi 살아있음 GP14). 재생 입력.
+ *   레코드 t = 그 값을 읽은 루프 시각 */
+#define LOG_GPIO_IN_PAYLOAD_LEN 2
+size_t log_gpio_in_payload(uint8_t out[LOG_GPIO_IN_PAYLOAD_LEN], uint8_t pin, uint8_t level);
+
+/* 0x11 CORE [제안: 앞에 종류 바이트]: §9.1 코어0 → 1 메시지 원문 */
+enum { LOG_CORE_STILL = 1, LOG_CORE_EPOCH = 2, LOG_CORE_MOVING = 3, LOG_CORE_TURN = 4, LOG_CORE_IMU_FAULT = 5 };
+#define LOG_CORE_STILL_LEN 55   /* 종류 u8, epoch u16, t_c u64, q_C f32×4, b̂_g f32×3, f̄ f32×3, 정지 길이 f32 */
+#define LOG_CORE_EPOCH_LEN 27   /* 종류 u8, epoch u16, t u64, q_C f32×4 */
+#define LOG_CORE_MOVING_LEN 9   /* 종류 u8, t u64 */
+#define LOG_CORE_TURN_LEN 21    /* 종류 u8, t u64, ψ f32, T̂_sw f32, Ψ̂ f32 */
+#define LOG_CORE_IMU_FAULT_LEN 10
+size_t log_core_still(uint8_t out[LOG_CORE_STILL_LEN], uint16_t epoch, uint64_t t_c, const float qc[4], const float bg[3],
+                      const float f[3], float len_s);
+size_t log_core_epoch(uint8_t out[LOG_CORE_EPOCH_LEN], uint16_t epoch, uint64_t t, const float qc[4]);
+size_t log_core_moving(uint8_t out[LOG_CORE_MOVING_LEN], uint64_t t);
+size_t log_core_turn(uint8_t out[LOG_CORE_TURN_LEN], uint64_t t, float psi, float T_sw, float Psi);
+size_t log_core_imu_fault(uint8_t out[LOG_CORE_IMU_FAULT_LEN], uint64_t t, uint8_t code);
 
 #endif

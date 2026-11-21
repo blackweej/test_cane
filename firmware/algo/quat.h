@@ -15,6 +15,9 @@ quatf q_mul(quatf a, quatf b);
 /* q / ‖q‖. ‖q‖ = 0이면 단언 */
 quatf q_normalize(quatf q);
 
+/* v' = q ⊗ (0, v) ⊗ q* (단위 q). t = 2(u × v), v' = v + w·t + u × t (u = 벡터부) */
+void q_rotate(quatf q, const float v[3], float out[3]);
+
 /* (식 4-2)  φ = (ω̃ − b̂_g) Δt,  θ = ‖φ‖,  δq = (c, s·φ),
  *           c = 1 − θ²/8 + θ⁴/384,  s = 1/2 − θ²/48 + θ⁴/3840,   q ← normalize(q ⊗ δq)
  * omega, bias는 rad/s, dt는 s. θ > MX_QEXP_THETA_MAX면 mx_qexp_cs가 단언한다. */

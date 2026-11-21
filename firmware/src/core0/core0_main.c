@@ -8,11 +8,15 @@
 #include "core_shared.h"
 #include "fw_time.h"
 #include "imu_drv.h"
+#include "still_det.h"
 
 void __noinline __not_in_flash_func(core0_loop)(void) {
+    still_det_init();
     for (;;) {
         uint64_t t;
         while (den_q_pop(&g_den_q, &t)) clock_map_pulse(t);
-        if (g_core0_stats.imu_ok) imu_drv_poll(fw_now_us());
+        uint64_t now = fw_now_us();
+        if (g_core0_stats.imu_ok) imu_drv_poll(now);
+        still_det_poll(now);
     }
 }

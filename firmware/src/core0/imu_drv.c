@@ -22,6 +22,7 @@
 #include <string.h>
 
 #include "att_prop.h"
+#include "still_det.h"
 #include "clock_map.h"
 #include "core_shared.h"
 #include "fw_time.h"
@@ -138,7 +139,10 @@ static void __not_in_flash_func(handle_sample)(const imu_raw_t *s, uint64_t t_re
 
     uint64_t t_pico;
     if (!clock_map_time(t_imu_us, &t_pico)) t_pico = t_read;  /* 대응 전: 판독 시각(플래그는 clk_valid 통계) */
-    att_prop_sample(s->gyro, t_pico, clock_map_dt());
+    float w[3];
+    for (int i = 0; i < 3; i++) w[i] = (float)s->gyro[i] * P_IMU_SENS_G_SI;   /* ST from_fs2000dps_to_mdps의 SI판 */
+    att_prop_sample(w, t_pico, clock_map_dt());
+    still_det_sample(w, s->accel, t_pico);
 
     imu_log_entry_t e;
     e.t_read = t_read;
@@ -171,6 +175,7 @@ void __not_in_flash_func(imu_drv_poll)(uint64_t now_us) {
         imu_raw_t s;
         if (imu_fifo_push(&s_fifo, w, &s)) handle_sample(&s, now_us);
     }
+    if (words && g_core1_ready) still_det_batch(now_us);   /* FIFO 묶음 하나의 끝: 정지 판정(식 4-4) */
     st->fifo_words += words;
     st->orphan_words = s_fifo.n_orphan;
     st->cfg_change = s_fifo.n_cfg_change;

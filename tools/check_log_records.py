@@ -55,6 +55,23 @@ def expected() -> dict[str, bytes]:
         "cfg_full": f(0, k.K_CFG, k.encode_cfg_payload(**cfg, part=0, nparts=2, text=text)),
         "cfg_part": f(0, k.K_CFG, k.encode_cfg_payload(**cfg, part=1, nparts=2, text=b"IMU.FS.gyro,US.GUARD")),
         "text": f(1, k.K_TEXT, b"LOGDROP imu=0"),
+        "align": f(20, k.K_ALIGN, k.encode_align_payload(0xFFFFFFFF, k.ALIGN_DROPPED, 15000, (0.0, 0.0, 0.0, 0.0), 0)),
+        "align_ok": f(21, k.K_ALIGN, k.encode_align_payload(k.align_id(2, 0x123456789), k.ALIGN_OK, 312,
+                                                           (0.70710677, -0.5, 0.25, -0.4330127), 0xFFFF)),
+        "decision": f(21, k.K_DECISION, k.encode_decision_payload(7, 63, 4, 1)),
+        "vibw": f(22, k.K_VIBW, k.encode_vibw_payload(1, -1500, 1)),
+        "nav": f(28, k.K_NAV, k.encode_nav_payload(151.25, -3.5, 12.75, 4.0, 183, 0, 1, 1)),
+        "nav_gated": f(29, k.K_NAV, k.encode_nav_payload(0.0, None, None, None, 44, 0x21, 0, 0)),
+        "meas": f(30, k.K_MEAS, k.encode_meas_payload(bytes([12, 1, 2]), bytes([12, 3]), bytes([12, 0, 0xFF, 0]), 1, -128)),
+        "meas_abort": f(31, k.K_MEAS, k.encode_meas_payload(bytes([12, 1, 2]), b"", b"", 0xFF, -128)),
+        "gpio_in": f(32, k.K_GPIO_IN, k.encode_gpio_in_payload(14, 1)),
+        "core_still": f(23, k.K_CORE, k.encode_core_payload(k.CORE_STILL, 65535, 0xFFFFFFFF00000001,
+                                                            0.99999, 0.001, -0.002, 0.0, 1e-3, -2e-3, 5e-4,
+                                                            0.1, -0.2, 9.8, 1.25)),
+        "core_epoch": f(24, k.K_CORE, k.encode_core_payload(k.CORE_EPOCH, 2, 123456789, 0.99999, 0.001, -0.002, 0.0)),
+        "core_moving": f(25, k.K_CORE, k.encode_core_payload(k.CORE_MOVING, 99)),
+        "core_turn": f(26, k.K_CORE, k.encode_core_payload(k.CORE_TURN, 1000000, 3.25, 2.0, -0.5)),
+        "core_imu_fault": f(27, k.K_CORE, k.encode_core_payload(k.CORE_IMU_FAULT, 7, 1)),
     }
 
 

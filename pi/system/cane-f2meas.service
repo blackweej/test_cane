@@ -1,0 +1,19 @@
+# F2 측정 서비스 (명세 §11). /etc/systemd/system/에 두고 `systemctl enable cane-f2meas`.
+# 저장소는 /opt/cane(읽기 전용 루트), 측정 원본은 /data(쓰기 가능한 데이터 파티션, PI.DATA_DIR).
+# 파라미터가 불완전하면 서비스가 READY 없이 끝난다(I16). 다시 띄우지 않는다: Pico pi_power가 기동 상한으로 FAULT를 낸다.
+# VERIFY(Pi 실기, T1-3.3·3.4): 기동 시간(PI.T_BOOT), 읽기 전용 루트 설정, 강제 차단 뒤 파일시스템.
+
+[Unit]
+Description=Smart cane F2 measurement (Pico UART)
+After=local-fs.target
+RequiresMountsFor=/data
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/cane/pi
+ExecStart=/usr/bin/python3 -m f2meas.service
+Restart=no
+User=root
+
+[Install]
+WantedBy=multi-user.target

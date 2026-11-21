@@ -93,3 +93,125 @@ int f3_result_decode(const uint8_t *in, size_t len, f3_result_t *o) {
         (o->direction != 0 || o->uniformity != 0 || o->level != F3_LEVEL_NONE || o->n != 0)) return -3;
     return 0;
 }
+
+size_t ble_tlv_put(uint8_t *out, size_t cap, size_t pos, uint8_t type, const uint8_t *value, uint8_t len) {
+    if (pos + BLE_TLV_HEADER_LEN + len > cap) return pos;
+    out[pos] = type;
+    out[pos + 1] = len;
+    for (uint8_t i = 0; i < len; i++) out[pos + BLE_TLV_HEADER_LEN + i] = value[i];
+    return pos + BLE_TLV_HEADER_LEN + len;
+}
+
+int ble_tlv_find(const uint8_t *b, size_t n, uint8_t type, const uint8_t **value, uint8_t *len) {
+    size_t i = 0;
+    while (i + BLE_TLV_HEADER_LEN <= n) {
+        uint8_t t = b[i], l = b[i + 1];
+        if (i + BLE_TLV_HEADER_LEN + l > n) return 0;
+        if (t == type) {
+            *value = b + i + BLE_TLV_HEADER_LEN;
+            *len = l;
+            return 1;
+        }
+        i += BLE_TLV_HEADER_LEN + l;
+    }
+    return 0;
+}
+
+int ble_config_check(const uint8_t *b, size_t n) {
+    size_t i = 0;
+    while (i < n) {
+        if (i + BLE_TLV_HEADER_LEN > n) return BLE_CFG_ERR_LEN;
+        uint8_t t = b[i], l = b[i + 1];
+        if (i + BLE_TLV_HEADER_LEN + l > n) return BLE_CFG_ERR_LEN;
+        switch (t) {
+            case BLE_CFG_H0:
+                if (l != sizeof(uint16_t)) return BLE_CFG_ERR_LEN;
+                break;
+            case BLE_CFG_POINTER:
+                if (l != sizeof(uint8_t)) return BLE_CFG_ERR_LEN;
+                break;
+            default:   /* 0x03 읽기 전용, 0x10 재정의(키 해시 정의 없음), 모르는 종류 */
+                return BLE_CFG_ERR_NOT_ALLOWED;
+        }
+        i += BLE_TLV_HEADER_LEN + l;
+    }
+    return BLE_CFG_OK;
+}
+
+size_t ble_config_encode(uint8_t *out, size_t cap, const ble_config_t *c) {
+    size_t p = 0;
+    uint8_t v[2];
+    if (c->h0_mm) {
+        pb_put_u16(v, c->h0_mm);
+        p = ble_tlv_put(out, cap, p, BLE_CFG_H0, v, 2);
+    }
+    v[0] = c->pointer_on ? 1u : 0u;
+    p = ble_tlv_put(out, cap, p, BLE_CFG_POINTER, v, 1);
+#if CANE_CONTRACT_CODEBOOK_VERSION
+    pb_put_u16(v, c->codebook_version);
+    p = ble_tlv_put(out, cap, p, BLE_CFG_CODEBOOK, v, 2);
+#endif
+    return p;
+}
+
+static int met_has(const ble_metrics_t *m, int t) { return (m->present >> t) & 1u; }
+
+static size_t met_u16(uint8_t *out, size_t cap, size_t p, const ble_metrics_t *m, uint8_t t, uint16_t x) {
+    if (!met_has(m, t)) return p;
+    uint8_t v[2];
+    pb_put_u16(v, x);
+    return ble_tlv_put(out, cap, p, t, v, 2);
+}
+
+static size_t met_u16x2(uint8_t *out, size_t cap, size_t p, const ble_metrics_t *m, uint8_t t, uint16_t a,
+                        uint16_t b) {
+    if (!met_has(m, t)) return p;
+    uint8_t v[4];
+    pb_put_u16(v, a);
+    pb_put_u16(v + 2, b);
+    return ble_tlv_put(out, cap, p, t, v, 4);
+}
+
+size_t ble_metrics_encode(uint8_t *out, size_t cap, const ble_metrics_t *m) {
+    size_t p = 0;
+    uint8_t v[1 + BLE_MET_F2_STATES];
+    p = met_u16(out, cap, p, m, BLE_MET_POSE_DROP, m->pose_drop_pm);
+    p = met_u16(out, cap, p, m, BLE_MET_CLK_RMS, m->clk_rms_us);
+    if (met_has(m, BLE_MET_NORMAL)) {
+        v[0] = m->normal_us_pct;
+        v[1] = m->normal_tof_pct;
+        p = ble_tlv_put(out, cap, p, BLE_MET_NORMAL, v, 2);
+    }
+    p = met_u16x2(out, cap, p, m, BLE_MET_F1, m->f1_count, m->f1_mean_ms);
+    if (met_has(m, BLE_MET_F2_UNAVAIL)) {
+        v[0] = m->f2_unavail_pct;
+        pb_put_u16(v + 1, m->f2_unavail_alerts);
+        p = ble_tlv_put(out, cap, p, BLE_MET_F2_UNAVAIL, v, 3);
+    }
+    p = met_u16x2(out, cap, p, m, BLE_MET_PI_BOOT, m->pi_boots, m->pi_false_boots);
+    p = met_u16(out, cap, p, m, BLE_MET_SERVO_DUTY, m->servo_duty_pm);
+    p = met_u16(out, cap, p, m, BLE_MET_NAV_MISSED, m->nav_missed);
+    p = met_u16(out, cap, p, m, BLE_MET_PTR_STALL, m->ptr_stall);
+    p = met_u16(out, cap, p, m, BLE_MET_PTR_SLIP, m->ptr_slip);
+#if CANE_CONTRACT_METRICS_EXT
+    if (met_has(m, BLE_MET_USU_ECHO)) {
+        v[0] = m->usu_echo_pct;
+        p = ble_tlv_put(out, cap, p, BLE_MET_USU_ECHO, v, 1);
+    }
+    if (met_has(m, BLE_MET_F2_STATUS)) {
+        for (int d = 0; d < BLE_MET_F2_DIRS; d++) {
+            if (!((m->f2_dir_present >> d) & 1u)) continue;
+            v[0] = (uint8_t)(int8_t)(d - 1);
+            for (int s = 0; s < BLE_MET_F2_STATES; s++) v[1 + s] = m->f2_status_n[d][s];
+            p = ble_tlv_put(out, cap, p, BLE_MET_F2_STATUS, v, (uint8_t)sizeof v);
+        }
+    }
+    p = met_u16(out, cap, p, m, BLE_MET_RESETS, m->resets);
+    if (met_has(m, BLE_MET_PI_POWER)) {
+        v[0] = m->pi_power;
+        p = ble_tlv_put(out, cap, p, BLE_MET_PI_POWER, v, 1);
+    }
+    p = met_u16(out, cap, p, m, BLE_MET_PTR_DEFER, m->ptr_defer);
+#endif
+    return p;
+}

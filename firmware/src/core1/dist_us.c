@@ -4,9 +4,8 @@
 #include "log_frame.h"
 #include "rec.h"
 
-void dist_us_log(const us_frame_t *f) {
-    us_sample_t s = us_down_sample(&f->down, 0);
+void dist_us_log(uint64_t t_trig, const us_sample_t *s) {
     uint8_t p[LOG_US_PAYLOAD_LEN];
-    size_t n = log_us_payload(p, LOG_US_CH_DOWN, s.t_tx, s.t_rx, s.r_mm, s.status);
-    rec_put(f->down.t_trig, LK_US, p, n);
+    size_t n = log_us_payload(p, LOG_US_CH_DOWN, s->t_tx, s->t_rx, s->r_mm, s->status);
+    rec_put(t_trig, LK_US, p, n);
 }

@@ -9,7 +9,9 @@
 - 기록 중에 CRC 오류, IMU 버림 증가, 2 × SYS.LOG_STATS_T 넘는 무수신을 바로 알린다.
 - --minutes가 지나거나 Ctrl+C로 멈추면 data/s1/manifest.json에 {file, purpose, scene, power, vbus, scene_*, start, end, notes}를
   더하고, 그 기록으로 시험 1의 층 표(가장 아래 실패 층)를 찍는다(--no-summary로 끈다).
-- purpose: crc1h·seq1h(시험 1 정지 장면 1시간), v0(시험 2 보행 기록), cell1h(시험 2 전체 시험 1시간 동작). 여러 개 줄 수 있다.
+- purpose: crc1h·seq1h(시험 1 정지 장면 1시간), v0(시험 2 보행 기록), cell1h(시험 2 전체 시험 1시간 동작),
+  세션 2 벤치 ptr(포인터 구동)·ptr_stall(축을 막음)·ptr_slip(밀었다 뗌)·ptr_behind(목표 뒤쪽)·ble(실기 앱),
+  세션 3 벤치 i17(측정 중 포인터 요청)·meas(Pi와 측정)·tmo(host/pisim.py 시간 초과 경로). 여러 개 줄 수 있다.
 - scene(V0): indoor 실내, sidewalk 보도, slope 경사, curb 연석, sunlight 직사광, oblique_sweep 비스듬한 스윕. 그 밖은 자유 문자열.
 - 포트를 1200 bps로 열면 Pico가 BOOTSEL로 재부팅하므로(usb_desc.c) 이 도구는 115200으로 연다(CDC라 속도는 의미 없음).
 """
@@ -107,7 +109,10 @@ def fw_problems(live: Live) -> list[str] | None:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", required=True)
-    ap.add_argument("--purpose", action="append", choices=("crc1h", "seq1h", "v0", "cell1h"), default=[])
+    ap.add_argument("--purpose", action="append",
+                    choices=("crc1h", "seq1h", "v0", "cell1h", "ptr", "ptr_stall", "ptr_slip", "ptr_behind", "ble",
+                             "i17", "meas", "tmo"),
+                    default=[])
     ap.add_argument("--scene", default="")
     ap.add_argument("--power", choices=("usb", "cell"), required=True)
     ap.add_argument("--vbus", choices=("connected", "cut"), required=True)

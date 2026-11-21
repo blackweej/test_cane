@@ -1,5 +1,5 @@
 {
-  "_about": "펌웨어(C), 호스트(Python), Android 앱(Kotlin)이 모두 같은 바이트를 내고 읽는지 확인하는 기준 벡터. 리틀 엔디언. 바이트 배치는 docs/firmware_spec.md §9. 이 파일을 바꾸면 세 저장소의 테스트를 모두 다시 돌린다. 버전 2 (최종 설계 문서 v3, 10-31): BLE f3_result v3, 사건 0x01 채널 비트, F2 측정 상태 실패 사유 추가, FAULT 0x0C·0x0D, UART CAPTURE_REQ v3·POSES·RESULT v3. _superseded 아래 항목은 옛 배치이며 어떤 구현도 내지 않는다(회귀 확인용으로만 남김).",
+  "_about": "펌웨어(C), 호스트(Python), Android 앱(Kotlin)이 모두 같은 바이트를 내고 읽는지 확인하는 기준 벡터. 리틀 엔디언. 바이트 배치는 docs/firmware_spec.md §9. 이 파일을 바꾸면 세 저장소의 테스트를 모두 다시 돌린다. 버전 2 (최종 설계 문서 v3, 10-31): BLE f3_result v3, 사건 0x01 채널 비트, F2 측정 상태 실패 사유 추가, FAULT 0x0C·0x0D, UART CAPTURE_REQ v3·POSES·RESULT v3. _superseded 아래 항목은 옛 배치이며 어떤 구현도 내지 않는다(회귀 확인용으로만 남김). 2026-11-22(세션 2): ble에 사건 0x10·0x40·0x41, config read·쓰기 검사, metrics TLV를 더했다. 기존 바이트는 바뀌지 않아 버전은 2 그대로다. 2026-11-22(세션 3): uart에 READY·RETRY·CAPTURE_DONE·ABORT·FAIL·HALT를 더했다(Pico–Pi 사이라 앱과 무관, 버전 2 그대로).",
   "_version": 2,
   "crc16": {
     "algorithm": "CRC-16/CCITT-FALSE: poly 0x1021, init 0xFFFF, refin false, refout false, xorout 0x0000. 프레임에는 리틀 엔디언 2바이트로 싣는다",
@@ -101,6 +101,141 @@
       },
       "hex": "04 00 01 02 80 02 03",
       "note": "n = 2이고 F2.UNIF_RULE_N2가 false이거나 두 단 중 하나가 플래그로 빠진 경우의 예"
+    },
+    "event_f2_preview_down": {
+      "fields": {
+        "code": "0x10",
+        "len": 5,
+        "pico_ms": 150000,
+        "kind": "2 하강",
+        "edge_mm": 1200,
+        "depth_mm": -170
+      },
+      "hex": "10 05 F0 49 02 00 02 B0 04 56 FF",
+      "note": "spec §9.4 0x10. 깊이는 부호 있는 i16(하강은 음수)"
+    },
+    "event_mode_walk": {
+      "fields": {
+        "code": "0x40",
+        "len": 1,
+        "pico_ms": 5000,
+        "mode": "2 WALK"
+      },
+      "hex": "40 01 88 13 00 00 02",
+      "note": "spec §9.4 0x40. 펌웨어는 연결 직후 지금 모드를 한 번 보낸다(§13 #53 ⑨)"
+    },
+    "event_hint_cold": {
+      "fields": {
+        "code": "0x41",
+        "len": 1,
+        "pico_ms": 1200,
+        "hint": "1 잠시 멈춰 주세요(COLD)"
+      },
+      "hex": "41 01 B0 04 00 00 01",
+      "note": "[제안, 합의] CANE_CONTRACT_HINT. 끄면 보내지 않는다"
+    },
+    "config_read": {
+      "fields": {
+        "h0_mm": 930,
+        "pointer_on": 1,
+        "codebook_version": 1
+      },
+      "hex": "01 02 A2 03 02 01 01 03 02 01 00",
+      "note": "[제안, 합의] spec §9.3 config TLV read. h₀가 없으면 0x01을 싣지 않는다. 0x03은 CANE_CONTRACT_CODEBOOK_VERSION"
+    },
+    "config_write_checks": {
+      "cases": [
+        {
+          "hex": "02 01 00",
+          "expect": "OK",
+          "why": "포인터 끔"
+        },
+        {
+          "hex": "01 02 A2 03 02 01 01",
+          "expect": "OK",
+          "why": "h₀ 930 mm + 포인터 켬"
+        },
+        {
+          "hex": "02 02 00 00",
+          "expect": "REJECT 1",
+          "why": "0x02 길이 ≠ 1"
+        },
+        {
+          "hex": "03 02 01 00",
+          "expect": "REJECT 2",
+          "why": "0x03 부호표 버전은 읽기 전용"
+        },
+        {
+          "hex": "10 08 78 56 34 12 00 00 80 3F",
+          "expect": "REJECT 2",
+          "why": "0x10 문턱 재정의: 키 해시 정의가 없어([합의]) 모두 거부"
+        },
+        {
+          "hex": "02 05 01",
+          "expect": "REJECT 1",
+          "why": "TLV 길이가 값보다 길다"
+        }
+      ],
+      "note": "쓰기 검사(펌웨어 ble_config_check = Python check_config). REJECT 1 → ATT 0x0D(길이), 2 → ATT 0x13(값 불허)"
+    },
+    "metrics_all": {
+      "fields": {
+        "pose_drop_pm": 3,
+        "clk_rms_us": 12,
+        "normal_us_pct": 97,
+        "normal_tof_pct": 88,
+        "f1_count": 41,
+        "f1_mean_ms": 1350,
+        "f2_unavail_pct": 2,
+        "f2_unavail_alerts": 1,
+        "pi_boots": 5,
+        "pi_false_boots": 1,
+        "servo_duty_pm": 46,
+        "nav_missed": 2,
+        "ptr_stall": 0,
+        "ptr_slip": 3,
+        "usu_echo_pct": 14,
+        "resets": 1,
+        "pi_power": 0,
+        "ptr_defer": 2,
+        "f2_status": {
+          "-1": [
+            4,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      "hex": "01 02 03 00 02 02 0C 00 03 02 61 58 04 04 29 00 46 05 05 03 02 01 00 06 04 05 00 01 00 07 02 2E 00 08 02 02 00 09 02 00 00 0A 02 03 00 0B 01 0E 0C 09 FF 04 01 00 00 00 00 00 00 0D 02 01 00 0E 01 00 0F 02 02 00",
+      "note": "[제안] spec §9.3 metrics TLV, 0x01–0x0F 모두(0x0C는 방향 −1 행 하나: 상태 0 OK 4번, 1 AMBIGUOUS 1번). 원문에 폭이 없던 0x05(% u8 · 알림 수 u16)·0x06(u16 · u16)·0x0C(방향마다 TLV 하나)는 세션 2 [제안]. TLV라 앱은 모르는 종류를 건너뛴다"
+    },
+    "metrics_session2": {
+      "fields": {
+        "pose_drop_pm": 3,
+        "clk_rms_us": 12,
+        "normal_us_pct": 97,
+        "normal_tof_pct": 88,
+        "f1_count": 41,
+        "f1_mean_ms": 1350,
+        "f2_unavail_pct": 2,
+        "f2_unavail_alerts": 1,
+        "servo_duty_pm": 46,
+        "nav_missed": 2,
+        "ptr_stall": 0,
+        "ptr_slip": 3,
+        "usu_echo_pct": 14,
+        "pi_power": 0,
+        "ptr_defer": 2,
+        "pi_boots": 0,
+        "pi_false_boots": 0
+      },
+      "hex": "01 02 03 00 02 02 0C 00 03 02 61 58 04 04 29 00 46 05 05 03 02 01 00 06 04 00 00 00 00 07 02 2E 00 08 02 02 00 09 02 00 00 0A 02 03 00 0B 01 0E 0E 01 00 0F 02 02 00",
+      "note": "세션 2 펌웨어가 내는 모양: 0x0C(측정, 세션 3)·0x0D(리셋 수, 저장이 생기는 세션 4) 없음, Pi 기동 0·전원 0"
     }
   },
   "uart": {
@@ -214,6 +349,63 @@
       },
       "hex": "A5 5A 91 0B 0A 00 0D 01 00 00 00 00 00 00 01 00 16 CA",
       "note": "I15: 상태가 OK가 아니면 단별 필드를 비운다(n = 0). Pico는 재촬영하지 않고(F2.RETAKE.ambiguous 0) F2_STATUS 0x87"
+    },
+    "ready": {
+      "fields": {
+        "type": "0x81",
+        "seq": 0,
+        "sw_version": 3,
+        "calib_id": 196615,
+        "params_version": 6
+      },
+      "hex": "A5 5A 81 00 08 00 03 00 07 00 03 00 06 00 28 56",
+      "note": "[제안] spec §9.2 READY. Pi가 부팅 뒤 처음 보내는 프레임이라 seq 0. calib_id 하위 8비트가 f3_result calib_id"
+    },
+    "retry": {
+      "fields": {
+        "type": "0x12",
+        "seq": 10,
+        "req_id": 12
+      },
+      "hex": "A5 5A 12 0A 01 00 0C C2 CF",
+      "note": "Pico 수용 실패·RESULT MOTION 뒤 같은 req_id로 다시 찍게 한다(F2.RETAKE.motion)"
+    },
+    "capture_done": {
+      "fields": {
+        "type": "0x90",
+        "seq": 11,
+        "req_id": 12
+      },
+      "hex": "A5 5A 90 0B 01 00 0C 25 DF",
+      "note": "Pi: 노출을 다 찍었다(기록용)"
+    },
+    "abort_timeout": {
+      "fields": {
+        "type": "0x13",
+        "seq": 12,
+        "req_id": 12,
+        "reason": "3 시간 초과"
+      },
+      "hex": "A5 5A 13 0C 02 00 0C 03 39 C9",
+      "note": "[제안, 세션 3] ABORT 사유: 1 움직임, 2 흔들림(수용 실패), 3 시간 초과. 명세 §9.2에 사유 값이 없어 정했다"
+    },
+    "fail": {
+      "fields": {
+        "type": "0x92",
+        "seq": 12,
+        "req_id": 12,
+        "reason": "3 내부 오류"
+      },
+      "hex": "A5 5A 92 0C 02 00 0C 03 B9 58",
+      "note": "spec §9.2 FAIL. Pico는 F2_STATUS 0x83(측정 장치 오류)"
+    },
+    "halt": {
+      "fields": {
+        "type": "0x20",
+        "seq": 13
+      },
+      "hex": "A5 5A 20 0D 00 00 DF F1",
+      "note": "pi_power halt 규칙(§6.5). Pi는 측정 원본을 끝내고 poweroff"
     }
   },
   "log": {

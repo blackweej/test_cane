@@ -21,6 +21,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
+import numpy as np
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from cane_log.kinds import sha32_of  # noqa: E402
 from cane_log.params import REGISTRY_SHA256, REGISTRY_VERSION  # noqa: E402
@@ -35,6 +37,14 @@ LONG_PURPOSES = ("crc1h", "seq1h")
 SHOW_MAX = 5                  # 값 칸에 늘어놓을 사례 수(표시용, 판정에 쓰지 않음)
 POSE_DROP_MAX = 0.01          # T1-2.11 자세 지연 폐기율 < 1 %(옛 S3 통과 조건, docs/verification.md)라 레지스트리 키가 아니다
 FW_STAGE_SESSION1 = 11        # CFG 펌웨어 판: 1 = S1 로그 빌드(판정 없음), 11–14 = 개발 세션 1–4(firmware/src/core1/cfg_stat.c)
+FW_STAGE_SESSION2 = 12
+FW_STAGE_SESSION3 = 13
+RESULT_P99_MAX_S = 3.0        # T1-4.11 "Pi 준비 뒤 RESULT 99 백분위 ≤ 3 s"(최종 v3 요구, docs/verification.md)라 레지스트리 키가 아니다
+P99 = 99
+F2ST_FAIL_MIN = 0x80          # F2_STATUS 실패 사유의 시작(§9.4)
+SLEW_F32_TOL = 1e-3           # 경사 속도 비교의 f32 반올림 여유(상대). 설계 문턱이 아니라 수치 여유다
+# 세션 2 벤치 기록의 목적(s1.capture --purpose). 시험 1은 1시간 기록 말고도 이 기록들을 세션 2 항목에만 쓴다
+S2_PURPOSES = ("ptr", "ptr_stall", "ptr_slip", "ptr_behind", "ble", "i17", "meas", "tmo")   # i17·meas·tmo는 세션 3
 MS_PER_S = 1000.0             # 단위 정의
 MILLI = 1000.0                # odr_mhz(mHz) → Hz
 V0_SCENES = {"indoor": "실내", "sidewalk": "보도", "slope": "경사", "curb": "연석", "sunlight": "직사광",
@@ -52,6 +62,16 @@ def purposes(entry: dict) -> list[str]:
 
 def is_long(entry: dict) -> bool:
     return any(p in LONG_PURPOSES for p in purposes(entry))
+
+
+def is_s2(entry: dict) -> bool:
+    return any(p in S2_PURPOSES for p in purposes(entry))
+
+
+def _has(*ps):
+    def f(entry: dict) -> bool:
+        return any(p in purposes(entry) for p in ps)
+    return f
 
 
 @dataclass
@@ -85,6 +105,7 @@ class Item:
     gate: bool = True                           # 판정 항목 중 시험 판정·종료 코드에 넣는가
     agg: str = "any"                            # 여러 로그: any = 하나라도 PASS, all = 모두 PASS
     cross: Callable[[list, float], "tuple[str, str]"] | None = None   # 로그 묶음 전체를 한 번에 본다
+    short_ok: bool = False                      # 시험 1에서 1시간 기록이 아닌 세션 2 벤치 기록에도 묻는다
 
     @property
     def test(self) -> int:
@@ -488,6 +509,230 @@ def _rate_item(n, ch, name):
                 _us_rate(ch))
 
 
+# ---------------------------------------------------------------- 시험 1 층 4: 기능 동작(세션 2 포인터·BLE)
+
+def _need_s2(fn):
+    @_need_boot
+    def wrapped(c, b):
+        if b.fw_stage is None or b.fw_stage < FW_STAGE_SESSION2:
+            return NA, f"펌웨어 판 {b.fw_stage}: 세션 2 펌웨어(판 ≥ {FW_STAGE_SESSION2})가 아니다"
+        return fn(c, b, b.s2)
+    return wrapped
+
+
+def _t(x) -> str:
+    return f"{x:.1f} s"
+
+
+@_need_s2
+def _ptr_power_slew(c, b, s):
+    mv = s.get("moves", [])
+    if not mv:
+        return UNDECIDED, f"구동 없음(PTR 레코드 {s.get('ptr_records', 0)}): 포인터 요청을 낸 기록이 필요하다"
+    rates = [m["slew_max_dps"] for m in mv if m["slew_max_dps"] is not None]
+    top = max(rates) if rates else None
+    lim = P.PTR_SLEW * (1.0 + SLEW_F32_TOL)
+    over = [m for m in mv if m["slew_max_dps"] is not None and m["slew_max_dps"] > lim]
+    viol = s.get("ptr_state_power_viol", [])
+    unpow = [m for m in mv if m["unpowered"]]
+    v = (f"구동 {len(mv)}번, 경사 최대 {top:.1f} °/s(PTR.SLEW {P.PTR_SLEW} °/s)" if top is not None
+         else f"구동 {len(mv)}번, 경사 표본 없음")
+    v += f", 쉬는 중 전원·펄스 {len(viol)}, 구동 중 전원 꺼짐 {len(unpow)}"
+    bad = over or viol or unpow
+    if bad:
+        v += "; " + ", ".join([f"{_t(m['t0_s'])} {m['slew_max_dps']:.0f} °/s" for m in over[:SHOW_MAX]]
+                              + [f"{_t(x['t_s'])} 상태 {x['state']} 전원 {x['power']} 펄스 {x['pulse_us']}"
+                                 for x in viol[:SHOW_MAX]])
+        return FAIL, v
+    return (PASS if top is not None else UNDECIDED), v
+
+
+@_need_s2
+def _ptr_arrive(c, b, s):
+    done = [m for m in s.get("moves", []) if m["arrive_err_deg"] is not None]
+    if not done:
+        return UNDECIDED, "HOLD까지 간 구동 없음"
+    far = [m for m in done if m["arrive_err_deg"] > P.PTR_ARRIVE_TOL]
+    worst = max(m["arrive_err_deg"] for m in done)
+    v = f"도착 {len(done)}번, 최대 오차 {worst:.2f}°(± PTR.ARRIVE_TOL {P.PTR_ARRIVE_TOL}°)"
+    if far:
+        return FAIL, v + "; " + ", ".join(f"{_t(m['t0_s'])} → {m['to_deg']:.1f}° 오차 {m['arrive_err_deg']:.1f}°"
+                                          for m in far[:SHOW_MAX]) + _more(far)
+    return PASS, v
+
+
+@_need_s2
+def _ptr_stall(c, b, s):
+    st = s.get("stalls", [])
+    if not st:
+        return FAIL, "걸림을 감지하지 못했다(축을 막은 기록인데 STALLED 없음)"
+    bad = [x for x in st if x["power"] or x["pulse_us"]]
+    faults = s.get("ptr_fault_t_s", [])
+    v = f"걸림 {len(st)}번(첫 {_t(st[0]['t_s'])}), FAULT 0x0B {len(faults)}번"
+    if bad:
+        return FAIL, v + "; 걸린 순간 전원·펄스가 남음: " + ", ".join(_t(x["t_s"]) for x in bad[:SHOW_MAX])
+    if not faults:
+        return FAIL, v + "; FAULT 0x0B 없음"
+    return PASS, v + ", 걸린 순간 펄스·서보 전원 0"
+
+
+@_need_s2
+def _ptr_slip(c, b, s):
+    sl = s.get("slips", [])
+    if not sl:
+        return FAIL, "밀림 없음(손가락으로 민 기록인데 SLIP_WAIT 없음)"
+    mv = s.get("moves", [])
+    fought = [x for x in sl if x["fought"]]
+    unresolved = []
+    for x in sl:
+        if x["next_state"] == 1:   # 다시 보냄 → 그 구동이 도착해야 한다
+            m = mv[x["move_index"]] if x["move_index"] is not None and x["move_index"] < len(mv) else None
+            if m is None or m["arrive_err_deg"] is None or m["arrive_err_deg"] > P.PTR_ARRIVE_TOL:
+                unresolved.append(x)
+        elif x["next_state"] is None:
+            unresolved.append(x)
+    v = f"밀림 {len(sl)}번, 누르는 동안 맞서 돈 것 {len(fought)}, 떼고 다시 맞추지 못한 것 {len(unresolved)}"
+    if fought or unresolved:
+        return FAIL, v + "; " + ", ".join(_t(x["t0_s"]) for x in (fought + unresolved)[:SHOW_MAX])
+    return PASS, v
+
+
+@_need_s2
+def _ptr_behind(c, b, s):
+    fl = s.get("ptr_end_flips_t_s", [])
+    v = f"끝 요청 {s.get('ptr_end_requests', 0)}번(요청 {s.get('ptr_requests', 0)}), 반대 끝으로 뒤집힘 {len(fl)}"
+    if not s.get("ptr_end_requests"):
+        return UNDECIDED, v + ": 목표를 뒤쪽에 둔 기록이 필요하다"
+    if fl:
+        return FAIL, v + ": " + ", ".join(_t(t) for t in fl[:SHOW_MAX]) + _more(fl)
+    return PASS, v
+
+
+@_need_s2
+def _ble_roundtrip(c, b, s):
+    ni = s.get("nav_input", {})
+    if not ni.get("n"):
+        return FAIL, f"nav_input 0(연결 {ni.get('connects', 0)}번)"
+    v = (f"nav_input {ni['n']}개 {ni['rate_hz']:.2f} Hz, 길이 오류 {ni['bad_len']}, 순번 누락 {ni['missed']}, "
+         f"중복 {ni['dup']}, 연결 {ni['connects']}번. 순번 반향(nav_status 바이트 4)은 앱 기록으로 본다")
+    return (FAIL if ni["bad_len"] or ni["missed"] else PASS), v
+
+
+def _need_s3(fn):
+    @_need_boot
+    def wrapped(c, b):
+        if b.fw_stage is None or b.fw_stage < FW_STAGE_SESSION3:
+            return NA, f"펌웨어 판 {b.fw_stage}: 세션 3 펌웨어(판 ≥ {FW_STAGE_SESSION3})가 아니다"
+        return fn(c, b, b.s3)
+    return wrapped
+
+
+@_need_s3
+def _pi_boot(c, b, s):
+    bs = s.get("boots", [])
+    if not bs:
+        return REPORT, "Pi 기동 없음"
+    ok = [x["s"] for x in bs if x["to"] == 2]
+    v = f"기동 {len(bs)}번, READY까지 {len(ok)}번"
+    if ok:
+        v += f" {min(ok):.1f}–{max(ok):.1f} s(PI.T_BOOT {P.PI_T_BOOT_SI:.0f} s)"
+    v += f", 실패 {len(bs) - len(ok)}, 강제 차단 {s.get('forced_off', 0)}. 에너지(PI.E_BOOT·P_IDLE)는 측정"
+    return REPORT, v
+
+
+@_need_s3
+def _i17(c, b, s):
+    dv = [d for d in s.get("defer", []) if d["requests"]]
+    if not dv:
+        return UNDECIDED, f"보류 구간 {len(s.get('defer', []))}개 중 포인터 요청이 있던 구간 없음: 측정 중에 목표를 바꾼 기록이 필요하다"
+    bad = [d for d in dv if d["drives"] or d["powered"] or (d["closed"] and d["after"] != 1)]
+    v = (f"요청이 있던 보류 구간 {len(dv)}개: 안의 구동 {sum(d['drives'] for d in dv)}, 서보 전원 켜진 PTR "
+         f"{sum(d['powered'] for d in dv)}, 풀린 뒤 구동 {[d['after'] for d in dv]}(기대 1)")
+    if bad:
+        return FAIL, v + "; " + ", ".join(f"{d['t0_s']:.1f}–{d['t1_s']:.1f} s" for d in bad[:SHOW_MAX])
+    return PASS, v
+
+
+@_need_s3
+def _result_time(c, b, s):
+    rt = [m["result_s"] for m in s.get("meas", []) if m["result_s"] is not None]
+    g = s.get("pulse_gaps_s", [])
+    gtxt = (f", 노출 간격 {min(g):.2f}–{max(g):.2f} s(CAP.SWITCH_T {P.CAP_SWITCH_T_SI:.1f} s)" if g else "")
+    if not rt:
+        return UNDECIDED, f"RESULT까지 간 측정 없음(측정 {len(s.get('meas', []))}번){gtxt}"
+    p99 = float(np.percentile(rt, P99))
+    v = f"측정 {len(rt)}번, Pi 준비(CAPTURE_REQ) 뒤 RESULT 99 백분위 {p99:.2f} s, 최대 {max(rt):.2f} s{gtxt}"
+    return (PASS if p99 <= RESULT_P99_MAX_S else FAIL), v
+
+
+def _meas_bound_s() -> float:
+    """측정 하나가 가장 오래 걸릴 수 있는 시간: Pi 기동 대기 + (재촬영 + 1) × (촬영 + 결과) 상한 + 틱 둘"""
+    ready = P.PI_T_BOOT_SI * P.F2_MEAS_TIMEOUT_READY_FACTOR
+    per = P.F2_MEAS_TIMEOUT_CAPTURE_SI + P.F2_MEAS_TIMEOUT_RESULT_SI
+    return ready + (P.F2_RETAKE_MOTION + 1) * per + 2 * P.SYS_TICK_SI
+
+
+@_need_s3
+def _timeouts(c, b, s):
+    ms = s.get("meas", [])
+    if not ms:
+        return UNDECIDED, "측정 없음"
+    bound = _meas_bound_s()
+    hang = [m for m in ms if m["t1_s"] is None or m["t1_s"] - m["t0_s"] > bound]
+    nores = [m for m in ms if m["t1_s"] is not None and m["result_status"] != 0 and
+             not any(cd >= F2ST_FAIL_MIN for cd in m["codes"])]
+    fails = {}
+    for m in ms:
+        for cd in m["codes"]:
+            if cd >= F2ST_FAIL_MIN:
+                fails[f"0x{cd:02X}"] = fails.get(f"0x{cd:02X}", 0) + 1
+    ok = sum(1 for m in ms if m["result_status"] == 0)
+    v = (f"측정 {len(ms)}번(OK {ok}), 실패 사유 {fails or '없음'}, 상한 {bound:.1f} s 넘거나 안 끝남 {len(hang)}, "
+         f"끝 사유 없음 {len(nores)}")
+    if hang or nores:
+        return FAIL, v + "; " + ", ".join(f"{m['t0_s']:.1f} s" for m in (hang + nores)[:SHOW_MAX])
+    return PASS, v
+
+
+S3_T1_ITEMS: list[Item] = [
+    Item("T1-3.3", "Pi 기동·에너지", REPORT, "보고: 기동마다 READY까지 시간(PI.T_BOOT). 에너지 PI.E_BOOT·PI.P_IDLE는 측정",
+         "Pi OS 설정(서비스 시작 시각), READY ACK(S1STAT g ul_*)", "M13", _pi_boot, applies=_has("meas", "tmo"),
+         short_ok=True),
+    Item("T1-4.10", "I17 실기", JUDGE,
+         "MEAS·Pi BOOT·BUSY 보류 구간 안에 서보 구동·서보 전원 0(한 틱 여유), 풀린 뒤 마지막 명령 1회",
+         "out_arb ptr_defer, pi_power 상태(EVT 9), 서보 전원 GP8", "S5, I17", _i17, applies=_has("i17"), short_ok=True),
+    Item("T1-4.11", "촬영 전환·결과 시간", JUDGE,
+         "Pi 준비(CAPTURE_REQ) 뒤 RESULT 99 백분위 ≤ 3 s. 노출 간격은 CAP.SWITCH_T와 비교(보고)",
+         "전환 방식(CAP.SEQ·CAP.SETTLE), Pi 계산 시간(측정 원본 timing), UART ACK", "M12, S5", _result_time,
+         applies=_has("meas"), short_ok=True),
+    Item("T1-4.12", "타임아웃 경로", JUDGE,
+         "측정마다 상한(기동 대기 + 재촬영 × (촬영 + 결과)) 안에 끝나고, OK가 아니면 F2_STATUS 실패 사유가 있다",
+         "f3_coord 시간 초과(algo/f3_meas.c), uart_link 재전송, pi_power 기동 상한. host/pisim.py --mode로 경로마다",
+         "S5", _timeouts, applies=_has("meas", "tmo"), short_ok=True),
+]
+
+
+S2_T1_ITEMS: list[Item] = [
+    Item("T1-4.2", "포인터 전원·속도", JUDGE,
+         "구동 중에만 서보 전원(GP8)·펄스, 명령각 경사 ≤ PTR.SLEW(로그의 명령 쪽. GP8 실제 전압은 측정)",
+         "ptr_drv hw_out, ptr_map 경사(PTR.SLEW)", "S4", _ptr_power_slew, applies=_has("ptr", "ptr_stall", "ptr_slip",
+                                                                                   "ptr_behind"), short_ok=True),
+    Item("T1-4.3", "포인터 도착", JUDGE, "HOLD까지 간 구동마다 엔코더 기준 |명령 − 엔코더| ≤ PTR.ARRIVE_TOL",
+         "PTR.MAP(펄스↔각), PTR.ENC_ZERO, 보정 횟수 PTR.CORR_MAX(식 6-11)", "S4", _ptr_arrive,
+         applies=_has("ptr", "ptr_slip", "ptr_behind"), short_ok=True),
+    Item("T1-4.4", "포인터 걸림", JUDGE, "축을 막으면 STALLED, 그 순간 펄스·서보 전원 0, FAULT 0x0B",
+         "PTR.STALL(window·min_progress·timeout), out_arb 걸림 경로, 엔코더 판독", "S4", _ptr_stall,
+         applies=_has("ptr_stall"), short_ok=True),
+    Item("T1-4.6", "밀었다 떼기", JUDGE, "밀림(SLIP_WAIT) 동안 펄스·전원 0, 뗀 뒤 다시 보낸 구동이 도착",
+         "PTR.HOLD_SLIP·PTR.SLIP_SETTLE, ptr_map 밀림 규칙", "S4", _ptr_slip, applies=_has("ptr_slip"), short_ok=True),
+    Item("T1-4.7", "뒤쪽 끝 붙임", JUDGE, "목표가 뒤쪽일 때 끝(PTR.RANGE) 요청이 반대 끝으로 뒤집히지 않음",
+         "식 6-10 이력(F3.BEHIND_HYST), θ_center 흔들림", "S4", _ptr_behind, applies=_has("ptr_behind"), short_ok=True),
+    Item("T1-4.8", "BLE 왕복", JUDGE, "실기 앱의 nav_input이 BLE_IN으로 오고 길이 오류·순번 누락 0",
+         "ble_svc 쓰기 콜백·링(ble_rxdrop), 앱 송신 주기, 연결·본딩(S1STAT e)", "S4", _ble_roundtrip,
+         applies=_has("ble"), short_ok=True),
+]
+
+
 T1_ITEMS: list[Item] = [
     Item("T1-0.1", "펌웨어 판", JUDGE, "S1STAT에 unconn이 있다(묵은 버퍼 수정 뒤 펌웨어)",
          "옛 펌웨어다: test_cane 최신 릴리스 UF2를 다시 굽는다", "새 항목(2026-11-17 기록)", _fw),
@@ -558,7 +803,7 @@ T1_ITEMS: list[Item] = [
          "코어0 판독이 늦다(T1-2.1, FIFO 문턱), 시계 대응(T1-2.4), 코어1 바퀴(T1-2.9)", "S3", _pose_drop),
     Item("T1-3.1", "킵얼라이브 펄스", REPORT, "부팅 뒤 시간 ÷ PWR.KEEPALIVE 주기와 비슷하다", "pwr_sw, GP7", "C4",
          _keepalive),
-]
+] + [S3_T1_ITEMS[0]] + S2_T1_ITEMS + S3_T1_ITEMS[1:]
 
 # 시험 2 T2-3.2가 보행 기록에 다시 적용하는 시험 1 판정: 층 0–2에서 길이(T1-0.6)와 장면 기준(T1-2.8)을 뺀 것
 PATH_IDS = tuple(i.id for i in T1_ITEMS if i.kind == JUDGE and i.layer <= 2 and i.id not in ("T1-0.6", "T1-2.8"))
@@ -576,6 +821,18 @@ def _v0_path(c):
     return PASS, f"시험 1 층 0–2 판정 {len(rows)}개 통과"
 
 
+@_need_s2
+def _duty(c, b, s):
+    if not s.get("walk_s"):
+        return NA, "WALK 구간 없음"
+    d, w = s["duty_walk"], s.get("duty_window_max")
+    v = (f"WALK {s['walk_s']:.0f} s 중 서보 {s['servo_walk_s']:.1f} s = {100 * d:.1f} %"
+         f"(F3.SERVO_DUTY_MAX {P.F3_SERVO_DUTY_MAX} %), 구간 {s['servo_spans']}개")
+    if w is not None:
+        v += f", {P.F3_SERVO_DUTY_WIN_WINDOW:.0f} s 창 최대 {100 * w:.1f} %"
+    return (PASS if d <= P.F3_SERVO_DUTY_MAX_FRAC else FAIL), v
+
+
 T2_ITEMS: list[Item] = [
     # 모든 로그를 본다(보행 기록이 주 대상, 벤치 기록도 함께)
     Item("T2-2.4", "IMU 풀스케일 반증", REPORT, "|ω| > IMU.FS_G × IMU.FS_REVIEW 표본이 있으면 재검토",
@@ -586,6 +843,8 @@ T2_ITEMS: list[Item] = [
     Item("T2-3.2", "보행 기록의 기록 경로", JUDGE, "모든 V0 기록이 시험 1 층 0–2 판정(길이·장면 기준 제외)을 통과",
          "걸을 때만 실패하면 케이블·커넥터·셀 접점. 시험 1 벤치 결과와 비교한다", "새 항목", _v0_path,
          applies=lambda e: "v0" in purposes(e), agg="all"),
+    Item("T2-4.5", "포인터 듀티", JUDGE, "보행(WALK) 중 서보 구간(ACT) ÷ WALK 시간 ≤ F3.SERVO_DUTY_MAX",
+         "f1_nav 게이트(F3.SERVO_DEADBAND·SERVO_MIN_INT·듀티 배수), sweep_tp의 θ_center 흔들림", "S4", _duty),
     Item("T2-4.9", "전체 시험 1시간 동작", JUDGE,
          "셀 전원으로 한 부팅 ≥ 3600 s: 연속 기록(VBUS 끊음, 공백 0) 또는 늦게 연결(첫 레코드가 부팅 뒤 ≥ 3600 s, "
          "그동안 케이블을 꽂지 않음). 막는 조건이 아니다(2026-11-18 사용자 결정)",
@@ -594,7 +853,7 @@ T2_ITEMS: list[Item] = [
 ]
 
 ITEMS: list[Item] = T1_ITEMS + T2_ITEMS
-TEST_LOGS: dict[int, Callable[[dict], bool]] = {1: is_long, 2: _always}
+TEST_LOGS: dict[int, Callable[[dict], bool]] = {1: lambda e: is_long(e) or is_s2(e), 2: _always}
 
 
 # ---------------------------------------------------------------- 평가
@@ -671,10 +930,11 @@ def evaluate_test(test: int, entries: list[dict], reps: list[LogReport], dur_min
     for e, r in zip(entries, reps):
         if not TEST_LOGS[test](e):
             continue
-        mine = [i for i in items if i.judge is not None and i.applies(e)]
+        mine = [i for i in items if i.judge is not None and i.applies(e) and (test != 1 or is_long(e) or i.short_ok)]
         if mine:
             logs.append(evaluate_log(mine, e, r, dur_min))
     sums = []
+    no_logs = set()   # 세션 2 벤치 기록이 하나도 없는 항목: 판정 불가로 보이되 시험 판정에 넣지 않는다
     for it in items:
         if it.cross is not None:
             res, val = it.cross(list(zip(entries, reps)), dur_min)
@@ -687,9 +947,12 @@ def evaluate_test(test: int, entries: list[dict], reps: list[LogReport], dur_min
             res = aggregate([v[1] for v in vals], it.agg)
         else:
             res = REPORT if it.kind == REPORT else UNDECIDED
-            vals = [("—", res, "해당 기록 없음")]
+            vals = [("—", res, "해당 기록 없음" + (f"(목적 {'·'.join(S2_PURPOSES)} 기록이 없다. 시험 판정에 넣지 않는다)"
+                                                if it.short_ok else ""))]
+            if it.short_ok:
+                no_logs.add(it.id)
         sums.append(ItemSummary(it, res, vals))
-    gated = [s for s in sums if s.item.kind == JUDGE and s.item.gate and s.result != NA]
+    gated = [s for s in sums if s.item.kind == JUDGE and s.item.gate and s.result != NA and s.item.id not in no_logs]
     if gated and all(s.result == PASS for s in gated):
         result = PASS
     elif any(s.result == FAIL for s in gated):

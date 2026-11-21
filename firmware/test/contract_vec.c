@@ -69,6 +69,39 @@ static int do_enc(int argc, char **a) {
     } else if (!strcmp(k, "event_fault")) {
         need(argc, 3);
         n = event_encode_fault(buf, (uint32_t)ai(a[1]), (uint8_t)ai(a[2]));
+    } else if (!strcmp(k, "event_f2_preview")) {
+        need(argc, 5);
+        n = event_encode_f2_preview(buf, (uint32_t)ai(a[1]), (uint8_t)ai(a[2]), (uint16_t)ai(a[3]), (int16_t)ai(a[4]));
+    } else if (!strcmp(k, "event_mode")) {
+        need(argc, 3);
+        n = event_encode_mode(buf, (uint32_t)ai(a[1]), (uint8_t)ai(a[2]));
+    } else if (!strcmp(k, "event_hint")) {
+        need(argc, 3);
+        n = event_encode_hint(buf, (uint32_t)ai(a[1]), (uint8_t)ai(a[2]));
+    } else if (!strcmp(k, "config")) {
+        need(argc, 4);
+        ble_config_t c = {(uint16_t)ai(a[1]), (uint8_t)ai(a[2]), (uint16_t)ai(a[3])};
+        n = ble_config_encode(buf, sizeof buf, &c);
+    } else if (!strcmp(k, "metrics")) {
+        /* present 뒤 필드 순서는 ble_metrics_t 그대로, 0x0C 횟수는 방향 −1, 0, +1 순으로 8개씩 */
+        need(argc, 18 + BLE_MET_F2_DIRS * BLE_MET_F2_STATES + 3);
+        ble_metrics_t m;
+        memset(&m, 0, sizeof m);
+        int i = 1;
+        m.present = (uint16_t)ai(a[i++]);
+        m.pose_drop_pm = (uint16_t)ai(a[i++]); m.clk_rms_us = (uint16_t)ai(a[i++]);
+        m.normal_us_pct = (uint8_t)ai(a[i++]); m.normal_tof_pct = (uint8_t)ai(a[i++]);
+        m.f1_count = (uint16_t)ai(a[i++]); m.f1_mean_ms = (uint16_t)ai(a[i++]);
+        m.f2_unavail_pct = (uint8_t)ai(a[i++]); m.f2_unavail_alerts = (uint16_t)ai(a[i++]);
+        m.pi_boots = (uint16_t)ai(a[i++]); m.pi_false_boots = (uint16_t)ai(a[i++]);
+        m.servo_duty_pm = (uint16_t)ai(a[i++]);
+        m.nav_missed = (uint16_t)ai(a[i++]); m.ptr_stall = (uint16_t)ai(a[i++]); m.ptr_slip = (uint16_t)ai(a[i++]);
+        m.usu_echo_pct = (uint8_t)ai(a[i++]);
+        m.f2_dir_present = (uint8_t)ai(a[i++]);
+        for (int d = 0; d < BLE_MET_F2_DIRS; d++)
+            for (int t = 0; t < BLE_MET_F2_STATES; t++) m.f2_status_n[d][t] = (uint8_t)ai(a[i++]);
+        m.resets = (uint16_t)ai(a[i++]); m.pi_power = (uint8_t)ai(a[i++]); m.ptr_defer = (uint16_t)ai(a[i++]);
+        n = ble_metrics_encode(buf, sizeof buf, &m);
     } else if (!strcmp(k, "f3_result")) {
         need(argc, 8);
         f3_result_t r = {(uint8_t)ai(a[1]), (uint8_t)ai(a[2]), (int8_t)ai(a[3]), (uint8_t)ai(a[4]), (int8_t)ai(a[5]),
@@ -77,6 +110,19 @@ static int do_enc(int argc, char **a) {
     } else if (!strcmp(k, "ping") || !strcmp(k, "ack")) {
         need(argc, 2);
         n = uart_frame_encode(buf, sizeof buf, !strcmp(k, "ping") ? UT_PING : UT_ACK, (uint8_t)ai(a[1]), NULL, 0);
+    } else if (!strcmp(k, "ready")) {
+        need(argc, 5);
+        ready_t r = {(uint16_t)ai(a[2]), (uint32_t)strtoul(a[3], NULL, 0), (uint16_t)ai(a[4])};
+        uint8_t p[READY_LEN];
+        size_t pl = ready_encode(p, &r);
+        n = uart_frame_encode(buf, sizeof buf, UT_READY, (uint8_t)ai(a[1]), p, pl);
+    } else if (!strcmp(k, "reqid")) {   /* reqid <type> <seq> <req_id> [사유] */
+        need(argc, 4);
+        uint8_t p[2] = {(uint8_t)ai(a[3]), argc > 4 ? (uint8_t)ai(a[4]) : 0u};
+        n = uart_frame_encode(buf, sizeof buf, (uint8_t)ai(a[1]), (uint8_t)ai(a[2]), p, argc > 4 ? 2u : 1u);
+    } else if (!strcmp(k, "empty")) {   /* empty <type> <seq> */
+        need(argc, 3);
+        n = uart_frame_encode(buf, sizeof buf, (uint8_t)ai(a[1]), (uint8_t)ai(a[2]), NULL, 0);
     } else if (!strcmp(k, "capture_req")) {
         need(argc, 12);
         capture_req_t r;
@@ -161,6 +207,18 @@ static int dec_payload(uint8_t type, const uint8_t *p, size_t pl) {
             printf(" s%u=%d,%u,%u,%u", i, r.steps[i].h_0p1mm, r.steps[i].w_mm, r.steps[i].sigma_h_0p01mm,
                    r.steps[i].flags);
         printf("\n");
+    } else if (type == UT_READY) {
+        ready_t r;
+        int rc = ready_decode(p, pl, &r);
+        if (rc) { printf("REJECT %d\n", rc); return 0; }
+        printf("sw=%u calib=%lu pver=%u\n", r.sw_version, (unsigned long)r.calib_id, r.params_version);
+    } else if (type == UT_RETRY || type == UT_CAPTURE_DONE || type == UT_ABORT || type == UT_FAIL) {
+        int two = type == UT_ABORT || type == UT_FAIL;
+        uint8_t req, why;
+        int rc = req_id_decode(p, pl, two ? 2u : 1u, &req, &why);
+        if (rc) { printf("REJECT %d\n", rc); return 0; }
+        if (two) printf("req_id=%u reason=%u\n", req, why);
+        else printf("req_id=%u\n", req);
     } else {
         printf("len=%lu\n", (unsigned long)pl);
     }
@@ -183,6 +241,10 @@ static int do_dec(const char *k, const char *hex) {
         if (rc) { printf("REJECT %d\n", rc); return 0; }
         printf("req_id=%u status=%u dir=%d unif=%u level=%d n=%u calib=%u\n", r.req_id, r.status, r.direction,
                r.uniformity, r.level, r.n, r.calib_id);
+    } else if (!strcmp(k, "config")) {   /* 쓰기 검사(ble_config_check) */
+        int rc = ble_config_check(b, n);
+        if (rc) { printf("REJECT %d\n", rc); return 0; }
+        printf("OK\n");
     } else if (!strcmp(k, "frame")) {
         uint8_t type, seq;
         const uint8_t *p;

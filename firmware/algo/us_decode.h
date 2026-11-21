@@ -6,7 +6,7 @@
  *   - 측정 상태기계는 계수 x를 N(= 대기 틱)에서 한 틱마다 1씩 줄이며, 핀이 오른 순간과 내린 순간의 x를 하나씩 민다.
  *     시간 초과면 x = 0xFFFFFFFF(0에서 한 번 더 뺀 값)를 민다. 경과 틱 = N − x, 초과는 N + 1.
  *   - PIO 명령 몇 개의 지연(분주 뒤 1 사이클 = 틱의 1/US_SEQ_LOOP_CYCLES)은 무시한다(≤ 1 µs, 주석으로만 남김).
- * 이 파일은 그 약속을 시각으로 바꾸는 순수 함수다(규칙 13). 호스트 시험: firmware/test/test_us_decode.c */
+ * 이 파일은 그 약속을 시각으로 바꾸는 순수 함수다(규칙 13). 호스트 시험: firmware/test/test_s1_algo.c test_us_decode() */
 #ifndef CANE_ALGO_US_DECODE_H
 #define CANE_ALGO_US_DECODE_H
 

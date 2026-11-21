@@ -6,7 +6,7 @@ import json
 import numpy as np
 import pytest
 
-from cane_log import kinds as k
+from cane_log import ble, kinds as k
 from cane_log.params import REGISTRY_SHA256, params as P
 from s1 import analyze, checks, report
 
@@ -16,11 +16,12 @@ DUR_MIN = 10.0
 
 def synth(dur_s=DUR_S, t_boot=1_000_000, down_r=1.0, up_r=None, false_up_at=(), drop_down=(), drop_imu=(),
           corrupt_at=None, seed=1, fast_gyro_at=(), accel_sat_at=(), tof_period_us=None, tof_dup=False,
-          old_fw=False, sha=None, gap=None, stat_drop=None, pipe=True, pose_drop=0, fw_stage=None):
+          old_fw=False, sha=None, gap=None, stat_drop=None, pipe=True, pose_drop=0, fw_stage=None, extra=()):
     """old_fw: S1STAT c 줄이 없는 펌웨어(묵은 버퍼 수정 전). sha: CFG의 레지스트리 SHA 앞 4 B(기본 = 호스트).
     pipe: S1STAT d(판정 경로, 개발 세션 1 펌웨어) 줄을 낸다. pose_drop: 그 줄의 al_drop(초마다 늘어남).
     fw_stage: CFG의 펌웨어 판(1 = S1 로그 빌드, 11 = 개발 세션 1). 기본은 old_fw면 1, 아니면 11.
-    gap: (시작 s, 끝 s) 동안의 레코드를 모두 지운다(호스트가 안 읽은 공백). stat_drop: (s, n) = s초부터 S1STAT a의 imu_drop = n."""
+    gap: (시작 s, 끝 s) 동안의 레코드를 모두 지운다(호스트가 안 읽은 공백). stat_drop: (s, n) = s초부터 S1STAT a의 imu_drop = n.
+    extra: 더 넣을 (t, 프레임) 목록(세션 2 레코드)."""
     rng = np.random.default_rng(seed)
     fw_stage = (1 if old_fw else 11) if fw_stage is None else fw_stage
     recs = []
@@ -87,6 +88,7 @@ def synth(dur_s=DUR_S, t_boot=1_000_000, down_r=1.0, up_r=None, false_up_at=(), 
             recs.append((t, f(t, k.K_TEXT, f"S1STAT d ev_us={10 * s} ev_usu={10 * s} ev_tof={15 * s} al_ok={35 * s} "
                                            f"al_wait={s} al_wait_max=4000 al_drop={pose_drop * s} al_nopose=0 "
                                            f"pend_full=0 mode=2".encode())))
+    recs.extend(extra)
     if gap is not None:
         g0, g1 = t_boot + int(gap[0] * 1e6), t_boot + int(gap[1] * 1e6)
         recs = [x for x in recs if not g0 <= x[0] < g1]
@@ -156,7 +158,7 @@ def test_all_pass(tmp_path):
     tests, items, out, rc = run_report(tmp_path, [(synth(), CELL)] + v0_logs())
     assert tests[1]["result"] == "PASS" and tests[2]["result"] == "PASS" and rc == 0
     assert tests[1]["lowest_fail_layer"] is None
-    judged = [i for i in items.values() if i["kind"] == "판정" and i["id"].startswith("T1")]
+    judged = [i for i in items.values() if i["kind"] == "판정" and i["id"].startswith("T1") and i["id"] not in S2_IDS + S3_IDS]
     assert judged and all(i["result"] == "PASS" for i in judged)
     assert items["T2-3.1"]["result"] == "PASS" and items["T2-3.2"]["result"] == "PASS"
     assert items["T2-4.9"]["result"] == "PASS"
@@ -429,3 +431,225 @@ def test_pose_drop_item(tmp_path):
     assert tests[1]["result"] == "PASS" and rc == 0
     _, items, _, _ = run_report(tmp_path, [(synth(pipe=False), BENCH)], test="1")
     assert items["T1-2.11"]["result"] == "판정 불가"
+
+
+
+# ---------------------------------------------------------------- 세션 2: 포인터·BLE·듀티(T1-4.2–4.8, T2-4.5)
+
+T_BOOT = 1_000_000
+TICK = P.SYS_TICK_US
+
+
+def ptr_move(t0, frm, to, *, slew=None, arrive_err=0.5, power=1, stall=False, end_power=0):
+    """PTR 레코드 열(20 ms마다): 명령각을 slew(°/s)로 frm → to, 멈춤 3번, HOLD 5번(엔코더 = 명령 − arrive_err), IDLE.
+    stall이면 경사 중간에 STALLED(그 순간 서보 전원 end_power)로 끝낸다. 반환: (레코드, 끝 시각)"""
+    f = k.encode_record_frame
+    slew = P.PTR_SLEW if slew is None else slew
+    out, t, cmd = [], t0, frm
+    step = slew * TICK / 1e6 * (1 if to >= frm else -1)
+    while True:
+        cmd = min(cmd + step, to) if step > 0 else max(cmd + step, to)
+        out.append((t, f(t, k.K_PTR, k.encode_ptr_payload(cmd, 1500, cmd - step / 2, 1, power))))
+        t += TICK
+        if stall and abs(cmd - frm) >= abs(to - frm) / 2:
+            out.append((t, f(t, k.K_PTR, k.encode_ptr_payload(cmd, 0, cmd - step, 3, end_power))))
+            out.append((t, f(t, k.K_EVT, k.encode_evt_payload(15, 0, 1, 0x0B))))
+            return out, t + TICK
+        if cmd == to:
+            break
+    for _ in range(3):
+        out.append((t, f(t, k.K_PTR, k.encode_ptr_payload(to, 1500, to - arrive_err, 1, power))))
+        t += TICK
+    for _ in range(5):
+        out.append((t, f(t, k.K_PTR, k.encode_ptr_payload(to, 1500, to - arrive_err, 2, power))))
+        t += TICK
+    out.append((t, f(t, k.K_PTR, k.encode_ptr_payload(to, 0, to - arrive_err, 0, 0))))
+    return out, t + TICK
+
+
+def ptr_req(t, deg, neutral=0):
+    return (t, k.encode_record_frame(t, k.K_EVT, k.encode_evt_payload(16, 0, neutral, round(deg * 10))))
+
+
+def s2_log(kind="ptr", **kw):
+    """세션 2 펌웨어(판 12) 벤치 기록. kind: ptr(구동 둘), stall, slip, behind, ble"""
+    f = k.encode_record_frame
+    ex, t = [], T_BOOT + 2_000_000
+    if kind in ("ptr", "behind", "slip"):
+        r, t = ptr_move(t, 0.0, 30.0, slew=kw.get("slew"), arrive_err=kw.get("arrive_err", 0.5))
+        ex += r
+        r, t = ptr_move(t + 500_000, 30.0, -45.0)
+        ex += r
+    if kind == "stall":
+        r, t = ptr_move(t, 0.0, 60.0, stall=True, end_power=kw.get("end_power", 0))
+        ex += r
+    if kind == "slip":   # 쉬다가 밀림: SLIP_WAIT 동안 전원·펄스 0(fought면 1), 떼고 다시 보냄
+        pw = 1 if kw.get("fought") else 0
+        for i in range(10):
+            ex.append((t, f(t, k.K_PTR, k.encode_ptr_payload(-45.0, 1500 if pw else 0, -30.0, 4, pw))))
+            t += TICK
+        r, t = ptr_move(t, -30.0, -45.0)
+        ex += r
+    if kind == "behind":   # 목표가 뒤: 끝(+90°) 요청이 이어진다. flip이면 한 번 −90°로 뒤집힌다
+        end = P.PTR_RANGE_MAX
+        for i in range(6):
+            ex.append(ptr_req(t + i * 1_000_000, -end if kw.get("flip") and i == 3 else end))
+    if kind == "ble":
+        seqs = kw.get("seqs", range(10))
+        for i, q in enumerate(seqs):
+            ti = t + i * 1_000_000
+            d = ble.encode_nav_input(157.8, 640, 1, 151.2, 1.21, 9, 4, q)
+            ex.append((ti, f(ti, k.K_BLE_IN, k.encode_ble_in_payload(0x0101, d))))
+    return synth(fw_stage=checks.FW_STAGE_SESSION2, extra=ex)
+
+
+S2_LOGS = [(s2_log("ptr"), {"purpose": ["ptr"]}), (s2_log("stall"), {"purpose": ["ptr_stall"]}),
+           (s2_log("slip"), {"purpose": ["ptr_slip"]}), (s2_log("behind"), {"purpose": ["ptr_behind"]}),
+           (s2_log("ble"), {"purpose": ["ble"]})]
+S2_IDS = ("T1-4.2", "T1-4.3", "T1-4.4", "T1-4.6", "T1-4.7", "T1-4.8")
+S3_IDS = ("T1-4.10", "T1-4.11", "T1-4.12")
+
+
+def test_session2_bench_items_pass(tmp_path):
+    tests, items, _, rc = run_report(tmp_path, [(synth(), BENCH)] + S2_LOGS, test="1")
+    for i in S2_IDS:
+        assert items[i]["result"] == "PASS", (i, items[i]["values"])
+    assert tests[1]["result"] == "PASS" and rc == 0
+
+
+def test_session2_items_without_logs_do_not_gate(tmp_path):
+    """1시간 기록만 있으면 세션 2 항목은 판정 불가로 보이고 시험 1 판정을 막지 않는다."""
+    tests, items, _, rc = run_report(tmp_path, [(synth(), BENCH)], test="1")
+    for i in S2_IDS:
+        assert items[i]["result"] == "판정 불가"
+    assert tests[1]["result"] == "PASS" and rc == 0
+
+
+def test_session2_items_na_on_old_firmware(tmp_path):
+    _, items, _, _ = run_report(tmp_path, [(synth(fw_stage=11), {"purpose": ["ptr"]})], test="1")
+    assert items["T1-4.2"]["result"] == "해당 없음"
+
+
+def test_pointer_slew_and_arrival_fail(tmp_path):
+    _, items, _, rc = run_report(tmp_path, [(s2_log("ptr", slew=2 * P.PTR_SLEW, arrive_err=5.0), {"purpose": ["ptr"]})],
+                                 test="1")
+    assert items["T1-4.2"]["result"] == "FAIL" and items["T1-4.3"]["result"] == "FAIL" and rc == 1
+
+
+def test_pointer_stall_keeps_power_fails(tmp_path):
+    _, items, _, _ = run_report(tmp_path, [(s2_log("stall", end_power=1), {"purpose": ["ptr_stall"]})], test="1")
+    assert items["T1-4.4"]["result"] == "FAIL"
+    _, items, _, _ = run_report(tmp_path, [(s2_log("ptr"), {"purpose": ["ptr_stall"]})], test="1")
+    assert items["T1-4.4"]["result"] == "FAIL"   # 축을 막았는데 걸림이 없다
+
+
+def test_pointer_slip_fighting_fails(tmp_path):
+    _, items, _, _ = run_report(tmp_path, [(s2_log("slip", fought=True), {"purpose": ["ptr_slip"]})], test="1")
+    assert items["T1-4.6"]["result"] == "FAIL"
+    assert items["T1-4.2"]["result"] == "FAIL"   # 쉬는 중 전원·펄스
+
+
+def test_pointer_behind_flip_fails(tmp_path):
+    _, items, _, _ = run_report(tmp_path, [(s2_log("behind", flip=True), {"purpose": ["ptr_behind"]})], test="1")
+    assert items["T1-4.7"]["result"] == "FAIL"
+
+
+def test_ble_missed_sequence_fails(tmp_path):
+    b = analyze.analyze_bytes(s2_log("ble", seqs=[250, 251, 253, 254, 255, 0, 1])).longest
+    assert b.s2["nav_input"]["missed"] == 1 and b.s2["nav_input"]["n"] == 7   # 255 → 0 순환은 누락이 아니다
+    _, items, _, _ = run_report(tmp_path, [(s2_log("ble", seqs=[250, 251, 253]), {"purpose": ["ble"]})], test="1")
+    assert items["T1-4.8"]["result"] == "FAIL"
+
+
+def walk_log(servo_s, walk_s=8.0):
+    """WALK 구간(모드 EVT 1: STOP → WALK → STOP)과 그 안의 서보 ACT 구간 하나(여는 레코드 + 실제 끝으로 닫는 레코드)"""
+    f = k.encode_record_frame
+    t0 = T_BOOT + 1_000_000
+    t1 = t0 + int(walk_s * 1e6)
+    on, off = t0 + 1_000_000, t0 + 1_000_000 + int(servo_s * 1e6)
+    ex = [(t0, f(t0, k.K_EVT, k.encode_evt_payload(1, 1, 2, 0))), (t1, f(t1, k.K_EVT, k.encode_evt_payload(1, 2, 1, 0))),
+          (on, f(on, k.K_ACT, k.encode_act_payload(2, 7, on, off + 2_000_000))),
+          (off, f(off, k.K_ACT, k.encode_act_payload(2, 7, on, off)))]
+    return synth(fw_stage=checks.FW_STAGE_SESSION2, extra=ex)
+
+
+def test_pointer_duty_walk(tmp_path):
+    """T2-4.5: WALK 8 s 중 서보 0.4 s = 5 % → PASS, 1.6 s = 20 % → FAIL. 닫는 ACT가 예상 끝을 실제 끝으로 줄인다."""
+    b = analyze.analyze_bytes(walk_log(0.4)).longest
+    assert b.s2["walk_s"] == pytest.approx(8.0) and b.s2["duty_walk"] == pytest.approx(0.05)
+    v0 = {"purpose": ["v0"], "scene": "indoor", "power": "usb", "vbus": "connected"}
+    _, items, _, _ = run_report(tmp_path, [(walk_log(0.4), v0)], test="2")
+    assert items["T2-4.5"]["result"] == "PASS"
+    _, items, _, _ = run_report(tmp_path, [(walk_log(1.6), v0)], test="2")
+    assert items["T2-4.5"]["result"] == "FAIL"
+
+
+# ---------------------------------------------------------------- 세션 3: Pi·F2 측정(T1-3.3, T1-4.10–4.12)
+
+def evt(t, src, prev, new, arg=0):
+    return (t, k.encode_record_frame(t, k.K_EVT, k.encode_evt_payload(src, prev, new, arg)))
+
+
+def meas_log(result_s=1.2, result_status=0, codes=(), close=True, ptr_during=False, drive_after=1, drive_inside=False):
+    """MEAS 하나: 모드 STOP → MEAS(t0), Pi OFF → BOOT → READY, f3_coord IDLE → WAIT_PI → CAPTURE → RESULT → IDLE,
+    촬영 펄스 3개(ALIGN 채널 3), MEAS 레코드(RESULT 원문), 모드 MEAS → STOP. ptr_during이면 측정 중 포인터 요청."""
+    f = k.encode_record_frame
+    t0 = T_BOOT + 2_000_000
+    t_ready = t0 + 3_000_000
+    t_done = t_ready + int(result_s * 1e6)
+    ex = [evt(t0, 1, 1, 5), evt(t0, 9, 0, 1), evt(t0, 10, 0, 1, 1), evt(t_ready, 9, 1, 2), evt(t_ready, 10, 1, 2, 1),
+          evt(t_ready, 9, 2, 3)]
+    for i in range(3):
+        tp = t_ready + 100_000 + i * 300_000
+        ex.append((tp + 5000, f(tp + 5000, k.K_ALIGN, k.encode_align_payload(k.align_id(k.ALIGN_CH_CAPTURE, tp), k.ALIGN_OK,
+                                                                               5000, (1.0, 0.0, 0.0, 0.0), 1))))
+    ex.append(evt(t_ready + 800_000, 10, 2, 3, 1))
+    for c in codes:
+        ex.append(evt(t_done, 10, 0, 0, c))
+    res = bytes([1, result_status, 1, 0]) + bytes(6)
+    if close:
+        ex += [evt(t_done, 10, 3, 0, 1), evt(t_done, 9, 3, 2),
+               (t_done, f(t_done, k.K_MEAS, k.encode_meas_payload(bytes(28), bytes(62), res, 1, -128))),
+               evt(t_done, 1, 5, 1)]
+    if ptr_during:
+        ex.append(ptr_req(t0 + 500_000, 30.0))
+        if drive_inside:
+            ex.append((t0 + 600_000, f(t0 + 600_000, k.K_ACT, k.encode_act_payload(2, 9, t0 + 600_000, t0 + 900_000))))
+        for i in range(drive_after):
+            ta = t_done + TICK
+            ex.append((ta, f(ta, k.K_ACT, k.encode_act_payload(2, 10 + i, ta, ta + 300_000))))
+    return synth(dur_s=12.0, fw_stage=checks.FW_STAGE_SESSION3, extra=ex)
+
+
+def test_session3_meas_items(tmp_path):
+    b = analyze.analyze_bytes(meas_log()).longest
+    m = b.s3["meas"]
+    assert len(m) == 1 and m[0]["result_status"] == 0 and m[0]["result_s"] == pytest.approx(1.2)
+    assert b.s3["pulses"] == 3 and b.s3["pulse_gaps_s"] == [pytest.approx(0.3), pytest.approx(0.3)]
+    assert b.s3["boots"][0]["s"] == pytest.approx(3.0)
+    _, items, _, _ = run_report(tmp_path, [(meas_log(), {"purpose": ["meas"]})], test="1")
+    assert items["T1-4.11"]["result"] == "PASS" and items["T1-4.12"]["result"] == "PASS"
+    assert items["T1-3.3"]["result"] == "보고"
+    _, items, _, _ = run_report(tmp_path, [(meas_log(result_s=3.5), {"purpose": ["meas"]})], test="1")
+    assert items["T1-4.11"]["result"] == "FAIL"
+
+
+def test_session3_timeout_paths(tmp_path):
+    # 실패 사유가 있는 측정은 통과, 사유 없이 끝나거나 끝나지 않은 측정은 FAIL
+    _, items, _, _ = run_report(tmp_path, [(meas_log(result_status=0xFF, codes=(0x83,)), {"purpose": ["tmo"]})], test="1")
+    assert items["T1-4.12"]["result"] == "PASS"
+    _, items, _, _ = run_report(tmp_path, [(meas_log(result_status=4), {"purpose": ["tmo"]})], test="1")
+    assert items["T1-4.12"]["result"] == "FAIL"   # 결과 상태 4인데 0x82가 없다
+    _, items, _, _ = run_report(tmp_path, [(meas_log(close=False), {"purpose": ["tmo"]})], test="1")
+    assert items["T1-4.12"]["result"] == "FAIL"
+
+
+def test_session3_i17(tmp_path):
+    _, items, _, _ = run_report(tmp_path, [(meas_log(ptr_during=True), {"purpose": ["i17"]})], test="1")
+    assert items["T1-4.10"]["result"] == "PASS"
+    _, items, _, _ = run_report(tmp_path, [(meas_log(ptr_during=True, drive_inside=True), {"purpose": ["i17"]})], test="1")
+    assert items["T1-4.10"]["result"] == "FAIL"
+    _, items, _, _ = run_report(tmp_path, [(meas_log(ptr_during=True, drive_after=0), {"purpose": ["i17"]})], test="1")
+    assert items["T1-4.10"]["result"] == "FAIL"   # 풀린 뒤 마지막 명령이 나가지 않음
+    _, items, _, _ = run_report(tmp_path, [(meas_log(), {"purpose": ["i17"]})], test="1")
+    assert items["T1-4.10"]["result"] == "판정 불가"

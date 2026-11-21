@@ -27,6 +27,7 @@ T_CAPTURE_DONE = 0x90
 T_RESULT = 0x91
 T_FAIL = 0x92
 
+SEQ_MOD = 256                  # seq u8 순환(§9.2)
 CAPTURE_REQ_LEN = 28
 POSE_LEN = 20
 POSES_N_ALLOWED = (2, 3)       # CAP.SEQ의 노출 수(§9.2)
@@ -179,3 +180,65 @@ def decode_result(p: bytes) -> Result:
         raise FrameError("I15: 상태 ≠ OK인데 단별 값이 있다")
     steps = tuple(Step(*struct.unpack_from("<hHHB", p, RESULT_HEADER_LEN + STEP_LEN * i)) for i in range(n))
     return Result(req_id, status, direction, psi, first, pver, steps)
+
+
+# ───────────── 짧은 페이로드 (§9.2, 세션 3) ─────────────
+# ABORT 사유 [제안]: 1 움직임, 2 흔들림(수용 실패), 3 시간 초과. FAIL 사유 3 = 내부 오류
+ABORT_MOVING, ABORT_SHAKE, ABORT_TIMEOUT = 1, 2, 3
+FAIL_INTERNAL = 3
+READY_FMT = "<HIH"
+
+
+@dataclass(frozen=True)
+class Ready:
+    sw_version: int
+    calib_id: int
+    params_version: int
+
+
+def encode_ready(sw_version: int, calib_id: int, params_version: int) -> bytes:
+    return struct.pack(READY_FMT, sw_version, calib_id & 0xFFFFFFFF, params_version)
+
+
+def decode_ready(p: bytes) -> Ready:
+    if len(p) != struct.calcsize(READY_FMT):
+        raise FrameError(f"READY 길이 {len(p)} ≠ 8")
+    return Ready(*struct.unpack(READY_FMT, p))
+
+
+def encode_req_id(req_id: int, reason: int | None = None) -> bytes:
+    """RETRY·CAPTURE_DONE(req_id), ABORT·FAIL(req_id, 사유)"""
+    return bytes([req_id & 0xFF]) if reason is None else bytes([req_id & 0xFF, reason & 0xFF])
+
+
+def decode_req_id(p: bytes, with_reason: bool) -> tuple[int, int | None]:
+    want = 2 if with_reason else 1
+    if len(p) != want:
+        raise FrameError(f"길이 {len(p)} ≠ {want}")
+    return p[0], (p[1] if with_reason else None)
+
+
+# ───────────── SI → RESULT 필드 (Pi 서비스가 쓴다, 단위 정의는 §9.2) ─────────────
+H_LSB_M = 1e-4         # h_k 0.1 mm
+W_LSB_M = 1e-3         # w_k mm
+SIG_LSB_M = 1e-5       # σ_h,k 0.01 mm
+PSI_LSB_RAD = 1.7453292519943295e-4   # 0.01° (π/18000)
+X_LSB_M = 1e-3         # 첫 노징 수평거리 mm
+I16_MIN, I16_MAX, U16_MAX = -(1 << 15), (1 << 15) - 1, (1 << 16) - 1
+
+
+def _sat(v: float, lo: int, hi: int) -> int:
+    return max(lo, min(hi, int(round(v))))
+
+
+def step_from_si(h_m: float, w_m: float, sigma_m: float, flags: int) -> Step:
+    return Step(_sat(h_m / H_LSB_M, I16_MIN, I16_MAX), _sat(w_m / W_LSB_M, 0, U16_MAX),
+                _sat(sigma_m / SIG_LSB_M, 0, U16_MAX), int(flags) & 0xFF)
+
+
+def psi_from_si(psi_rad: float) -> int:
+    return _sat(psi_rad / PSI_LSB_RAD, I16_MIN, I16_MAX)
+
+
+def x_from_si(x_m: float) -> int:
+    return _sat(x_m / X_LSB_M, 0, U16_MAX)

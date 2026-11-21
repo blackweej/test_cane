@@ -21,6 +21,15 @@ quatf ALGO_RAM(q_normalize)(quatf q) {
     return r;
 }
 
+void ALGO_RAM(q_rotate)(quatf q, const float v[3], float out[3]) {
+    float tx = 2.0f * (q.y * v[2] - q.z * v[1]);
+    float ty = 2.0f * (q.z * v[0] - q.x * v[2]);
+    float tz = 2.0f * (q.x * v[1] - q.y * v[0]);
+    out[0] = v[0] + q.w * tx + (q.y * tz - q.z * ty);
+    out[1] = v[1] + q.w * ty + (q.z * tx - q.x * tz);
+    out[2] = v[2] + q.w * tz + (q.x * ty - q.y * tx);
+}
+
 /* (식 4-2) φ = (ω̃ − b̂_g) Δt, θ² = φ·φ, δq = (c, s·φ), q ← normalize(q ⊗ δq) */
 quatf ALGO_RAM(q_propagate)(quatf q, const float omega[3], const float bias[3], float dt) {
     float px = (omega[0] - bias[0]) * dt;

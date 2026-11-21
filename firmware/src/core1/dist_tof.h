@@ -17,4 +17,16 @@ int dist_tof_init(void);
 void dist_tof_poll(uint64_t now_us);
 void dist_tof_get_stats(dist_tof_stats_t *out);
 
+/* 판정 경로(f4_pipe)에 넘길 프레임 하나: INT 시각, 판독 시작·끝, 존 64개 원시값 */
+#define DIST_TOF_ZONES 64
+typedef struct {
+    uint64_t t_int, t_read0, t_read1;
+    uint16_t seq;
+    uint16_t dist_mm[DIST_TOF_ZONES];
+    uint16_t sigma_mm[DIST_TOF_ZONES];
+    uint8_t status[DIST_TOF_ZONES];
+} dist_tof_frame_t;
+/* 새로 읽은 프레임이 있으면 *out에 담고 1(한 번만) */
+int dist_tof_take_frame(dist_tof_frame_t *out);
+
 #endif

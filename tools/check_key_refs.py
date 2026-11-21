@@ -6,6 +6,8 @@
   A. C(firmware/algo, src, test): P_ 로 시작하는 토큰이 생성 헤더 firmware/src/gen/params.h에 #define으로 있어야 한다.
      `#if P_<이름> == …`는 정의되지 않은 이름을 조용히 0으로 읽으므로 컴파일러가 잡지 못한다. 그래서 따로 본다.
      _PROVISIONAL·_MISSING 표시는 #ifdef로 묻는 것이라, 바탕 상수(또는 그 표시)가 있으면 된다.
+     값이 null인 키는 <이름>_MISSING만 정의되므로, 그 표시가 있으면 바탕 이름 P_<이름>도 레지스트리 키로 본다
+     (#ifdef P_<이름>_MISSING … #else P_<이름> #endif 꼴, 규칙 3).
   B. Python(host, tools, pi): P.<이름>, params.<이름> 속성이 생성 host/cane_log/params.py의 Params에 있어야 한다.
      없는 키를 일부러 부르는 시험(규칙 3의 AttributeError)은 그 줄에 `key-ref: missing-ok` 주석을 단다.
   C. 문서(CLAUDE.md, docs/*.md): 백틱 안의 `GROUP.KEY`(대문자.대문자) 이름이 params/registry.yaml의 키(또는 키.하위)나
@@ -52,7 +54,12 @@ def check(root: Path) -> list[str]:
         for m in C_TOKEN.finditer(text):
             name = m.group(0)
             base = re.sub(r"_(PROVISIONAL|MISSING)$", "", name)
-            if name not in defined and (base == name or (base not in defined and base + "_MISSING" not in defined)):
+            # 값이 null인 키(규칙 3)는 헤더에 <이름>_MISSING만 나온다. 그 키도 레지스트리에 있으므로 #ifndef … #else 쪽에서
+            # 바탕 이름을 불러도 된다(값이 생기면 그 이름으로 정의된다)
+            # 단위 변형(_SI, _US)도 같다: 값이 null이면 바탕 키의 _MISSING만 있고, 값이 생기면 그 변형이 정의된다
+            unit_base = re.sub(r"_(SI|US)$", "", name)
+            if name not in defined and name + "_MISSING" not in defined and unit_base + "_MISSING" not in defined and (
+                    base == name or (base not in defined and base + "_MISSING" not in defined)):
                 bad.append(f"{p.relative_to(root).as_posix()}:{text.count(chr(10), 0, m.start()) + 1}: "
                            f"{m.group(0)} — params.h에 없음")
 

@@ -122,6 +122,8 @@ static void test_health(void) {
     /* 걷는 중 아래 초음파 무에코가 FLT.US_NOECHO_INVALID 넘게, 위 초음파는 무응답, ToF는 프레임 없음 */
     for (int k = 0; k < 400; k++, t += 20 * MS) {
         if (k % 5 == 0) {
+            f1h_judged(&h, F1_US, t);
+            f1h_judged(&h, F1_USU, t);
             f1h_us_ping(&h, t, 1, 0.0f, 1, 1.0f);
             f1h_usu_ping(&h, t, 1, 1, 0.0f, 1.0f);
         }
@@ -135,6 +137,7 @@ static void test_health(void) {
     CHECK(us_on == 1 && usu_on == 1 && tof_on == 1 && all_on == 1);
     /* 한 채널이라도 돌아오면 해제 */
     f1h_tof_frame(&h, t, 10);
+    f1h_judged(&h, F1_TOF, t);
     f1h_tick(&h, t, &ev);
     CHECK(ev.tof_off && ev.all_off);
     /* 위 초음파 무에코는 고장이 아니다 */

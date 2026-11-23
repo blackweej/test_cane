@@ -24,6 +24,13 @@ void us_decode_frame(uint64_t t0, const us_seq_cfg_t *c, const uint32_t down_wor
     one(up->t_trig + (uint64_t)c->trig_ticks * c->tick_us, c->up_wait_ticks, up_words, c->tick_us, up);
 }
 
+us_start_t us_start_check(uint32_t n_pend, uint32_t pend_cap, uint32_t down_words, uint32_t up_words, uint32_t fifo_depth) {
+    uint32_t want = n_pend * US_MEAS_WORDS;
+    if (down_words != want || up_words != want) return US_START_SYNC;
+    if (n_pend >= pend_cap || want + US_MEAS_WORDS > fifo_depth) return US_START_HOLD;
+    return US_START_OK;
+}
+
 static uint16_t width_to_mm(uint64_t width_us) {
     /* r = c·Δt/2 */
     float r_m = 0.5f * P_US_SOUND_SPEED_SI * ((float)(uint32_t)width_us * S_PER_US);

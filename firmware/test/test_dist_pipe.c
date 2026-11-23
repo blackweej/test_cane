@@ -63,6 +63,7 @@ static void test_stall(void) {
     CHECK(!ev.us_on && !ev.usu_on);
     f1h_tick(&h, (uint64_t)P_FLT_DIST_EVENT_T_US + 20 * MS, &ev);   /* 핑이 아예 없다(I6) → 두 초음파 무효 */
     CHECK(ev.us_on && ev.usu_on);
+    f1h_judged(&h, F1_US, (uint64_t)P_FLT_DIST_EVENT_T_US + 30 * MS);
     f1h_us_ping(&h, (uint64_t)P_FLT_DIST_EVENT_T_US + 30 * MS, 0, 1.2f, 1, 0.0f);
     f1h_tick(&h, (uint64_t)P_FLT_DIST_EVENT_T_US + 40 * MS, &ev);
     CHECK(ev.us_off && !ev.usu_off);   /* 아래만 돌아왔다 */
@@ -86,6 +87,52 @@ static dp_us_in_t us_in(uint64_t t, uint16_t epoch, float r) {
     in.pose.epoch = epoch;
     in.r = r;
     return in;
+}
+
+/* 핑은 오는데 자세를 못 얻어 모두 버린다(2026-11-23 실측): FLT.DIST_EVENT_T 뒤 세 채널 무효, 모두 무효까지. 자세가 돌아오면 해제 */
+static void test_all_dropped(void) {
+    dp_t *p = &s_p;
+    dp_out_t o;
+    f1_health_ev_t ev;
+    static dp_tof_in_t tf;
+    for (int fail = 0; fail <= 1; fail++) {
+        dp_init(p, 0);
+        dp_imu_fault(p, fail);   /* 1이면 비상 경로가 판정한다: 채널 무효로 보지 않는다 */
+        int on[4] = {0, 0, 0, 0};
+        uint64_t t = 0;
+        for (int k = 0; k < 400; k++, t += 20 * MS) {
+            if (k % 5 == 0) {
+                dp_us_in_t in = us_in(t, 0, 1.0f);
+                in.have_pose = 0;
+                dp_us_down(p, &in, MD_STOP, &o);
+                dp_us_up(p, &in, MD_STOP, &o);
+                CHECK(o.pos[0] == (fail ? 1 : 0));
+            }
+            if (k % 3 == 0) {
+                memset(&tf, 0, sizeof tf);
+                tf.t_s = t;
+                for (int z = 0; z < TC_ZONES; z++) {
+                    static const uint8_t ok[P_TOF_VALID_STATUS_LEN] = P_TOF_VALID_STATUS;
+                    tf.dist_mm[z] = 1000;
+                    tf.status[z] = ok[0];
+                }
+                dp_tof(p, &tf, MD_STOP, &o);
+            }
+            dp_health_tick(p, t, MD_STOP, &ev);
+            on[0] += ev.us_on;
+            on[1] += ev.usu_on;
+            on[2] += ev.tof_on;
+            on[3] += ev.all_on;
+            if (ev.us_on) CHECK(t > (uint64_t)P_FLT_DIST_EVENT_T_US && t <= (uint64_t)P_FLT_DIST_EVENT_T_US + 40 * MS);
+        }
+        for (int i = 0; i < 4; i++) CHECK(on[i] == (fail ? 0 : 1));
+        if (!fail) {
+            dp_us_in_t in = us_in(t, 0, 1.0f);
+            dp_us_down(p, &in, MD_STOP, &o);
+            dp_health_tick(p, t, MD_STOP, &ev);
+            CHECK(ev.us_off && ev.all_off && !ev.usu_off);
+        }
+    }
 }
 
 static void test_epoch(void) {
@@ -159,6 +206,7 @@ static void test_health_idle(void) {
 int main(void) {
     test_theta();
     test_stall();
+    test_all_dropped();
     test_epoch();
     test_imu_fail();
     test_health_idle();

@@ -29,6 +29,16 @@ typedef struct {
     uint8_t rose, fell;
 } us_edges_t;
 
+/* 바퀴를 시작해도 되는가(§5.6, §13 #55). 세 상태기계가 모두 쉬고 있을 때, 시작 시각 대기열(n_pend 바퀴)과 두 측정 RX FIFO
+ * (down·up 낱말, 바퀴마다 US_MEAS_WORDS개)는 같은 바퀴들을 담고 있어야 한다. 측정 프로그램이 push noblock이라 FIFO가 차면
+ * 낱말이 조용히 사라지고, 그 뒤로 모든 거리가 앞 바퀴의 시각과 짝지어진다(2026-11-23 실측: 6바퀴 = 570 ms 밀림).
+ *   US_START_OK   짝이 맞고 이번 바퀴의 낱말이 들어갈 자리가 있다
+ *   US_START_HOLD 짝은 맞지만 자리가 없다(코어1이 아직 안 꺼내 감): 쏘지 않는다
+ *   US_START_SYNC 짝이 어긋났다: 모두 비우고 다시 시작한다 */
+#define US_MEAS_WORDS 2u
+typedef enum { US_START_OK = 0, US_START_HOLD = 1, US_START_SYNC = 2 } us_start_t;
+us_start_t us_start_check(uint32_t n_pend, uint32_t pend_cap, uint32_t down_words, uint32_t up_words, uint32_t fifo_depth);
+
 /* words: 측정 상태기계가 민 (상승 x, 하강 x) */
 void us_decode_frame(uint64_t t0, const us_seq_cfg_t *c, const uint32_t down_words[2], const uint32_t up_words[2],
                      us_edges_t *down, us_edges_t *up);

@@ -153,6 +153,7 @@ void dp_us_down(dp_t *p, const dp_us_in_t *in, int mode, dp_out_t *o) {
     out_clear(o, DP_US);
     o->n = 1;
     float w_abs = in->have_pose ? yaw_rate(p, in->t_s, in->pose.q) : 0.0f;
+    if (in->have_pose || p->imu_fail) f1h_judged(&p->h, F1_US, in->t_s);   /* IMU 무효는 비상 경로·FAULT 0x01이 맡는다 */
     f1h_us_ping(&p->h, in->t_s, in->noecho, in->r, mode == MD_WALK, w_abs);
     if (!in->have_pose) {   /* IMU 무효: 아래 고정 문턱 F1.IMU_FAIL_R(enabled false면 양성 없음) */
         int pos = p->imu_fail && !in->noecho && f1_imu_fail_positive(F1_US, in->r);
@@ -192,6 +193,7 @@ void dp_us_up(dp_t *p, const dp_us_in_t *in, int mode, dp_out_t *o) {
     out_clear(o, DP_USU);
     o->n = 1;
     float w_abs = in->have_pose ? yaw_rate(p, in->t_s, in->pose.q) : 0.0f;
+    if (in->have_pose || p->imu_fail) f1h_judged(&p->h, F1_USU, in->t_s);   /* IMU 무효는 비상 경로·FAULT 0x01이 맡는다 */
     f1h_usu_ping(&p->h, in->t_s, in->no_response, in->noecho, in->r, w_abs);
     if (!in->have_pose) {   /* IMU 무효 비상 경로(§6.1): r < USU.IMU_FAIL_R이면 양성, x = r */
         int pos = p->imu_fail && !in->noecho && f1_imu_fail_positive(F1_USU, in->r);
@@ -233,6 +235,7 @@ void dp_tof(dp_t *p, const dp_tof_in_t *in, int mode, dp_out_t *o) {
     o->n = TC_ZONES;
     int n_valid = 0;
     for (int z = 0; z < TC_ZONES; z++) n_valid += zone_valid(in->status[z], in->sigma_mm[z], in->dist_mm[z]);
+    if (in->have_pose || p->imu_fail) f1h_judged(&p->h, F1_TOF, in->t_s);   /* IMU 무효는 비상 경로·FAULT 0x01이 맡는다 */
     f1h_tof_frame(&p->h, in->t_s, n_valid);
     if (!in->have_pose) {   /* 자세 없이는 ToF 판정이 없다(IMU 무효 비상 경로는 위 초음파만) */
         for (int z = 0; z < TC_ZONES; z++) o->cls[z] = CL_INVALID;

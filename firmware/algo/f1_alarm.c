@@ -172,8 +172,16 @@ void f1_update(f1_t *f, uint64_t now, int walk, float T_sw, int stop, f1_out_t *
 void f1h_init(f1_health_t *h, uint64_t now) {
     memset(h, 0, sizeof *h);
     h->tof_last_frame = now;   /* 부팅 뒤 첫 프레임까지도 FLT.TOF_NOFRAME 주기로 본다 */
-    h->us_last_ping = now;
-    h->usu_last_ping = now;
+    for (int c = 0; c < F1_NCH; c++) h->judged_last[c] = now;
+}
+
+void f1h_judged(f1_health_t *h, int ch, uint64_t t) {
+    if (t > h->judged_last[ch]) h->judged_last[ch] = t;
+}
+
+/* (I6, FLT.DIST_EVENT_T) 판정에 쓴 사건이 이 시간 동안 하나도 없다: 핑이 없거나, 와도 자세를 못 얻어 모두 버린다 */
+static int not_judged(const f1_health_t *h, int ch, uint64_t now) {
+    return now > h->judged_last[ch] && now - h->judged_last[ch] > (uint64_t)P_FLT_DIST_EVENT_T_US;
 }
 
 /* 고착: 지팡이가 FLT.US_STUCK.min_rate 넘게 돌고 있는데 r이 dr 안에서 hold 동안 같다 */
@@ -193,7 +201,6 @@ static int stuck_step(uint64_t t, float r, float w_abs, float *ref, uint64_t *si
 
 void f1h_us_ping(f1_health_t *h, uint64_t t, int noecho, float r, int walk, float w_abs) {
     int noecho_inv = 0, stuck = 0;
-    if (t > h->us_last_ping) h->us_last_ping = t;
     if (noecho) {
         h->us_stuck_since = 0;
         if (!walk) {
@@ -210,7 +217,6 @@ void f1h_us_ping(f1_health_t *h, uint64_t t, int noecho, float r, int walk, floa
 }
 
 void f1h_usu_ping(f1_health_t *h, uint64_t t, int no_response, int noecho, float r, float w_abs) {
-    if (t > h->usu_last_ping) h->usu_last_ping = t;
     if (no_response) {
         if (h->usu_dead_run < 255) h->usu_dead_run++;
     } else {
@@ -233,10 +239,9 @@ void f1h_tof_frame(f1_health_t *h, uint64_t t, int n_valid) {
 void f1h_tick(f1_health_t *h, uint64_t now, f1_health_ev_t *ev) {
     uint64_t lim = s_to_us((float)P_FLT_TOF_NOFRAME / P_TOF_RATE_SI);   /* FLT.TOF_NOFRAME 주기 */
     memset(ev, 0, sizeof *ev);
-    /* (I6, FLT.DIST_EVENT_T) 핑이 아예 없으면 그 채널은 판정할 수 없다. 조용히 멈추지 않는다(규칙 10) */
-    uint64_t ev_t = (uint64_t)P_FLT_DIST_EVENT_T_US;
-    uint8_t us_bad = (uint8_t)(h->us_invalid || (now > h->us_last_ping && now - h->us_last_ping > ev_t));
-    uint8_t usu_bad = (uint8_t)(h->usu_invalid || (now > h->usu_last_ping && now - h->usu_last_ping > ev_t));
+    /* 판정한 사건이 없으면 그 채널은 쓸 수 없다. 조용히 멈추지 않는다(규칙 10) */
+    uint8_t us_bad = (uint8_t)(h->us_invalid || not_judged(h, F1_US, now));
+    uint8_t usu_bad = (uint8_t)(h->usu_invalid || not_judged(h, F1_USU, now));
     ev->us_on = us_bad && !h->us_rep;
     ev->us_off = !us_bad && h->us_rep;
     ev->usu_on = usu_bad && !h->usu_rep;
@@ -247,7 +252,7 @@ void f1h_tick(f1_health_t *h, uint64_t now, f1_health_ev_t *ev) {
     int noframe = now > h->tof_last_frame && now - h->tof_last_frame > lim;
     /* [해석] "유효 존 0개 지속"의 길이는 원문에 없어 프레임 없음과 같은 FLT.TOF_NOFRAME 주기로 본다 */
     int novalid = h->tof_novalid_since && now > h->tof_novalid_since && now - h->tof_novalid_since > lim;
-    h->tof_invalid = (uint8_t)(noframe || novalid);
+    h->tof_invalid = (uint8_t)(noframe || novalid || not_judged(h, F1_TOF, now));
     ev->tof_on = h->tof_invalid && !tof_prev;
     ev->tof_off = !h->tof_invalid && tof_prev;
     int all = us_bad && usu_bad && h->tof_invalid;
@@ -264,8 +269,7 @@ void f1h_tick(f1_health_t *h, uint64_t now, f1_health_ev_t *ev) {
 }
 
 void f1h_suspend(f1_health_t *h, uint64_t now) {
-    h->us_last_ping = now;
-    h->usu_last_ping = now;
+    for (int c = 0; c < F1_NCH; c++) h->judged_last[c] = now;
     h->tof_last_frame = now;
     h->tof_novalid_since = 0;
     h->us_noecho_since = 0;

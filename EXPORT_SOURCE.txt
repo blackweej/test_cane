@@ -1,4 +1,4 @@
-원본 커밋 ca93731 (브랜치 s2-ref-ahead), 2026-11-22
-펌웨어 릴리스 s3-2026-11-22, 레지스트리 v16
-뺀 것: CLAUDE.md, docs/code_guide.md, docs/dev_sessions.md, docs/firmware_spec.md, docs/formula_map.md, docs/repo_layout.md, firmware/src/proto/CLAUDE.md, results/, docs/test_cane/
+원본 커밋 763ebb6 (브랜치 s2-ref-ahead), 2026-11-23
+펌웨어 릴리스 s3-2026-11-23, 레지스트리 v16
+뺀 것: CLAUDE.md, docs/code_guide.md, docs/dev_sessions.md, docs/firmware_spec.md, docs/formula_map.md, docs/repo_layout.md, firmware/CLAUDE.md, firmware/src/proto/CLAUDE.md, host/CLAUDE.md, results/, docs/test_cane/
 파일 324개

@@ -2,6 +2,7 @@
  *   clockfit: 알려진 a·β로 만든 DEN 쌍에서 복원, 잔차, 1시간 떨어진 시각 대응, 쌍 부족·범위 초과 거부
  *   quat:     q_propagate = 식 4-2를 손으로 계산한 값, 정규화
  *   us_decode: PIO 계수 → 시각(경계: 시간 초과 0xFFFFFFFF, 상승만 있고 하강 없음), 거리, 상태 비트
+ *   us_start_check: 시작 시각 ↔ PIO FIFO 짝(코어1 정체, 실측된 6바퀴 밀림)
  *   imu_fifo: 자이로·가속도·타임스탬프 묶기, DEN LSB, 타임스탬프 없는 표본, CFG_CHANGE, 짝 없는 낱말 */
 #include <math.h>
 #include <stdint.h>
@@ -193,7 +194,41 @@ static void test_imu_fifo(void) {
           o.flags == (IMU_FIFO_DEN | IMU_FIFO_TS_STALE));   /* 자이로 Z = 1 → DEN 비트 */
 }
 
+/* 짝 규칙(§13 #55): FIFO 4낱말 = 2바퀴, 대기열 8칸을 흉내 낸다. 코어1이 N바퀴 동안 못 꺼내도 짝이 밀리지 않아야 한다 */
+static void test_us_pairing(void) {
+    enum { DEPTH = 4, CAP = 8 };
+    CHECK(us_start_check(0, CAP, 0, 0, DEPTH) == US_START_OK);
+    CHECK(us_start_check(1, CAP, 2, 2, DEPTH) == US_START_OK);
+    CHECK(us_start_check(2, CAP, 4, 4, DEPTH) == US_START_HOLD);    /* 자리 없음: 쏘지 않는다 */
+    CHECK(us_start_check(8, CAP, 4, 4, DEPTH) == US_START_SYNC);    /* 실측된 상태: 대기열 8, FIFO 2바퀴 */
+    CHECK(us_start_check(6, CAP, 0, 0, DEPTH) == US_START_SYNC);    /* 그 뒤 계속된 상태: 6바퀴 밀림 */
+    CHECK(us_start_check(0, CAP, 2, 2, DEPTH) == US_START_SYNC);    /* 반대쪽(시각 없는 낱말) */
+    CHECK(us_start_check(1, CAP, 2, 0, DEPTH) == US_START_SYNC);    /* 한쪽만 */
+    CHECK(us_start_check(CAP, CAP, 2 * CAP, 2 * CAP, 64) == US_START_HOLD);   /* 대기열이 참 */
+    /* 정체 20바퀴 뒤 정상 소비 100바퀴: 꺼낸 시각이 늘 그 낱말을 만든 바퀴의 것 */
+    uint32_t pend[16], word[16], np = 0, nw = 0, held = 0;
+    for (uint32_t k = 0; k < 120; k++) {
+        us_start_t s = us_start_check(np, CAP, 2 * nw, 2 * nw, DEPTH);
+        CHECK(s != US_START_SYNC);
+        if (s == US_START_OK) {
+            pend[np++] = k;
+            if (2 * nw < DEPTH) word[nw++] = k;   /* push noblock */
+        } else {
+            held++;
+        }
+        while (k >= 20 && nw) {
+            CHECK(np && pend[0] == word[0]);
+            np--;
+            nw--;
+            memmove(pend, pend + 1, np * sizeof pend[0]);
+            memmove(word, word + 1, nw * sizeof word[0]);
+        }
+    }
+    CHECK(held > 0 && np == 0 && nw == 0);
+}
+
 int main(void) {
+    test_us_pairing();
     test_clockfit();
     test_quat();
     test_us_decode();

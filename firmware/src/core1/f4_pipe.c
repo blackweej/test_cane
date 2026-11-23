@@ -208,7 +208,8 @@ void f4_pipe_poll(uint64_t now) {
         uint8_t p[LOG_ALIGN_PAYLOAD_LEN];
         size_t n = log_align_payload(p, id, res, wait, qv, have ? pose.epoch : 0u);
         rec_put(now, LK_ALIGN, p, n);   /* 재생 입력: 이 순서·이 자세로(§12.3) */
-        /* [해석] 버린 사건도 건강 판정(핑·프레임이 왔다)에는 넣는다. 판정에는 쓰지 않는다(자세 없음, 비상 경로는 IMU 무효일 때만) */
+        /* 버린 사건은 무응답·무에코·고착 집계에만 넣는다. 판정에 쓰지 않았으므로 I6의 처리한 사건이 아니다(f1h_judged, §13 #55):
+         * 계속 버려지면 FLT.DIST_EVENT_T 뒤 그 채널 무효 → FAULT 0x02·0x0C·0x03, 모두면 0x04 */
         int mode = mode_mgr_mode();
         if (e->ch == DP_TOF) {
             e->tof.have_pose = (uint8_t)have;

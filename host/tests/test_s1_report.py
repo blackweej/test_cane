@@ -16,12 +16,12 @@ DUR_MIN = 10.0
 
 def synth(dur_s=DUR_S, t_boot=1_000_000, down_r=1.0, up_r=None, false_up_at=(), drop_down=(), drop_imu=(),
           corrupt_at=None, seed=1, fast_gyro_at=(), accel_sat_at=(), tof_period_us=None, tof_dup=False,
-          old_fw=False, sha=None, gap=None, stat_drop=None, pipe=True, pose_drop=0, fw_stage=None, extra=()):
+          old_fw=False, sha=None, gap=None, stat_drop=None, pipe=True, pose_drop=0, fw_stage=None, extra=(), us_lag=0):
     """old_fw: S1STAT c 줄이 없는 펌웨어(묵은 버퍼 수정 전). sha: CFG의 레지스트리 SHA 앞 4 B(기본 = 호스트).
     pipe: S1STAT d(판정 경로, 개발 세션 1 펌웨어) 줄을 낸다. pose_drop: 그 줄의 al_drop(초마다 늘어남).
     fw_stage: CFG의 펌웨어 판(1 = S1 로그 빌드, 11 = 개발 세션 1). 기본은 old_fw면 1, 아니면 11.
     gap: (시작 s, 끝 s) 동안의 레코드를 모두 지운다(호스트가 안 읽은 공백). stat_drop: (s, n) = s초부터 S1STAT a의 imu_drop = n.
-    extra: 더 넣을 (t, 프레임) 목록(세션 2 레코드)."""
+    extra: 더 넣을 (t, 프레임) 목록(세션 2 레코드). us_lag: 짝이 밀린 펌웨어(us_start − us_done, us_hold·us_sync 없음)."""
     rng = np.random.default_rng(seed)
     fw_stage = (1 if old_fw else 11) if fw_stage is None else fw_stage
     recs = []
@@ -81,9 +81,11 @@ def synth(dur_s=DUR_S, t_boot=1_000_000, down_r=1.0, up_r=None, false_up_at=(), 
         drop = stat_drop[1] if stat_drop and s >= stat_drop[0] else 0
         recs.append((t, f(t, k.K_TEXT, f"S1STAT a imu_drop={drop} q0_drop=0 boot_skip=40 fifo_ovr=0 gap_viol=0 "
                                        f"assert=0@0".encode())))
-        recs.append((t, f(t, k.K_TEXT, f"S1STAT b us_ovr=0 us_rst=0 ka={s // 10}".encode())))
+        recs.append((t, f(t, k.K_TEXT, f"S1STAT b us_start={10 * s + us_lag} us_done={10 * s} us_ovr=0 us_rst=0 "
+                                       f"ka={s // 10}".encode())))
         if not old_fw:
-            recs.append((t, f(t, k.K_TEXT, b"S1STAT c tof_poll=0 tof_err=0 tof_dup=0 unconn=0")))
+            recs.append((t, f(t, k.K_TEXT, b"S1STAT c tof_poll=0 tof_err=0 tof_dup=0 unconn=0"
+                         + (b" us_hold=0 us_sync=0" if not us_lag else b""))))
         if pipe and not old_fw:   # 1 s에 아래·위 약 10.5, ToF 15
             recs.append((t, f(t, k.K_TEXT, f"S1STAT d ev_us={10 * s} ev_usu={10 * s} ev_tof={15 * s} al_ok={35 * s} "
                                            f"al_wait={s} al_wait_max=4000 al_drop={pose_drop * s} al_nopose=0 "
@@ -416,6 +418,19 @@ def test_tof_clean_has_no_duplicates():
     b = analyze.analyze_bytes(synth()).longest
     assert b.tof["dup_frames"] == 0
     assert b.tof["period_ms_median"] == pytest.approx(1000.0 / P.TOF_RATE, abs=0.01)
+
+
+def test_us_pairing_lag(tmp_path):
+    """거리와 시각의 짝이 밀린 펌웨어(§13 #55, 2026-11-23 기록의 모양: 시작 − 끝 6바퀴, us_hold 없음).
+    T1-2.5 FAIL. 세션 2 판부터는 T1-0.1도 FAIL. 기록기는 처음부터 멈춘다."""
+    from s1.capture import fw_problems
+    _, items, _, _ = run_report(tmp_path, [(synth(), BENCH)], test="1")
+    assert items["T1-0.1"]["result"] == "PASS" and items["T1-2.5"]["result"] == "PASS"
+    bad = synth(us_lag=6, fw_stage=13)
+    _, items, _, rc = run_report(tmp_path, [(bad, BENCH)], test="1")
+    assert items["T1-2.5"]["result"] == "FAIL" and "6바퀴" in items["T1-2.5"]["values"][0]["value"] and rc == 1
+    assert items["T1-0.1"]["result"] == "FAIL" and "us_hold" in items["T1-0.1"]["values"][0]["value"]
+    assert any("us_hold" in p for p in fw_problems(_feed_all(synth(dur_s=3, us_lag=6))))
 
 
 def test_pose_drop_item(tmp_path):

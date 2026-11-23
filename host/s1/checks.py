@@ -38,6 +38,7 @@ SHOW_MAX = 5                  # 값 칸에 늘어놓을 사례 수(표시용, �
 POSE_DROP_MAX = 0.01          # T1-2.11 자세 지연 폐기율 < 1 %(옛 S3 통과 조건, docs/verification.md)라 레지스트리 키가 아니다
 FW_STAGE_SESSION1 = 11        # CFG 펌웨어 판: 1 = S1 로그 빌드(판정 없음), 11–14 = 개발 세션 1–4(firmware/src/core1/cfg_stat.c)
 FW_STAGE_SESSION2 = 12
+US_LAG_MAX = 3                # 시작했지만 아직 안 끝난 바퀴: 도는 것 1 + PIO RX FIFO 2바퀴분(구조 값, us_seq.c). 넘으면 거리와 시각의 짝이 밀림(§13 #55)
 FW_STAGE_SESSION3 = 13
 RESULT_P99_MAX_S = 3.0        # T1-4.11 "Pi 준비 뒤 RESULT 99 백분위 ≤ 3 s"(최종 v3 요구, docs/verification.md)라 레지스트리 키가 아니다
 P99 = 99
@@ -147,6 +148,8 @@ def _need_boot(fn):
 @_need_boot
 def _fw(c, b):
     if "unconn" in b.stat:
+        if b.fw_stage is not None and b.fw_stage >= FW_STAGE_SESSION2 and "us_hold" not in b.stat:
+            return FAIL, "S1STAT에 us_hold 없음: 초음파 시각이 6바퀴 밀리는 펌웨어(세션 2–2026-11-22). IMU 자료만 쓴다"
         return PASS, f"S1STAT unconn={b.stat['unconn']}(포트가 닫혀 넣지 않은 레코드)"
     if not b.stat:
         return FAIL, "S1STAT 없음"
@@ -379,7 +382,15 @@ def _frame(c, b):
     if f.get("period_us_min") is not None:
         v += (f", 바퀴 {f['period_us_min'] / MS_PER_S:.2f}–{f['period_us_max'] / MS_PER_S:.2f} ms"
               f"(US.FRAME {P.US_FRAME} ms)")
-    return (PASS if st["us_ovr"] == 0 and st["us_rst"] == 0 else FAIL), v
+    ok = st["us_ovr"] == 0 and st["us_rst"] == 0
+    if "us_hold" in st:
+        v += f", us_hold {st['us_hold']}, us_sync {st.get('us_sync', 0)}"
+        ok = ok and st["us_hold"] == 0 and st.get("us_sync", 0) == 0
+    if "us_start" in st and "us_done" in st:
+        lag = st["us_start"] - st["us_done"]
+        v += f", 시작 − 끝 {lag}바퀴"
+        ok = ok and lag <= US_LAG_MAX
+    return (PASS if ok else FAIL), v
 
 
 def _us_rate(ch):
@@ -734,7 +745,7 @@ S2_T1_ITEMS: list[Item] = [
 
 
 T1_ITEMS: list[Item] = [
-    Item("T1-0.1", "펌웨어 판", JUDGE, "S1STAT에 unconn이 있다(묵은 버퍼 수정 뒤 펌웨어)",
+    Item("T1-0.1", "펌웨어 판", JUDGE, "S1STAT에 unconn(묵은 버퍼 수정)과 us_hold(초음파 짝 수정, 2026-11-23)가 있다",
          "옛 펌웨어다: test_cane 최신 릴리스 UF2를 다시 굽는다", "새 항목(2026-11-17 기록)", _fw),
     Item("T1-0.2", "레지스트리 일치", JUDGE, "CFG의 레지스트리 SHA 앞 4 B = 호스트 레지스트리",
          "펌웨어와 분석 저장소의 판이 다르다: 같은 커밋으로 빌드·분석한다", "C1 리포트 메모", _registry),
@@ -791,8 +802,8 @@ T1_ITEMS: list[Item] = [
          "0이면 GP11 → 칩 INT2 배선, 그다음 IMU.DEN_MODE", "S0 M7-0", _den),
     Item("T1-2.4", "시계 대응 잔차", JUDGE, "창별 RMS·최대 ≤ TIME.CLK_RESID",
          "움직이는 기록에서만 크면 DEN 표시가 펄스 내림 뒤에 찍힌다(docs/test1_bench.md 2단계)", "M7", _clock),
-    Item("T1-2.5", "순차 발사 바퀴", JUDGE, "us_ovr 0, us_rst 0",
-         "한 바퀴가 US.FRAME을 넘었다(USU.NOECHO_HOLD, 듣기 시간)", "C2", _frame),
+    Item("T1-2.5", "순차 발사 바퀴", JUDGE, "us_ovr·us_rst·us_hold·us_sync 0, 시작 − 끝 ≤ 3바퀴",
+         "us_ovr: 한 바퀴가 US.FRAME을 넘었다(USU.NOECHO_HOLD, 듣기 시간). us_hold: 코어1 바퀴가 길다. us_sync·시작 − 끝: 거리와 시각의 짝", "C2", _frame),
     _rate_item(6, "down", "아래"),
     _rate_item(7, "up", "위"),
     Item("T1-2.8", "장면 밖 거리 0", JUDGE, "정지 장면 기준 밖의 유효 거리 0(가짜 에코 의심)",

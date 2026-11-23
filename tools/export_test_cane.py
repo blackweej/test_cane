@@ -20,7 +20,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-EXCLUDE_FILES = {"CLAUDE.md", "firmware/src/proto/CLAUDE.md", "docs/firmware_spec.md", "docs/dev_sessions.md",
+EXCLUDE_FILES = {"CLAUDE.md", "firmware/CLAUDE.md", "host/CLAUDE.md", "firmware/src/proto/CLAUDE.md",
+                 "docs/firmware_spec.md", "docs/dev_sessions.md",
                  "docs/code_guide.md", "docs/repo_layout.md", "docs/formula_map.md"}
 EXCLUDE_PREFIX = ("results/", "docs/test_cane/")
 KEEP_IN_DEST = {".git", "submissions"}

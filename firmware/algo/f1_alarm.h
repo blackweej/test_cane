@@ -84,7 +84,7 @@ typedef struct {
     uint64_t all_since;
     uint8_t all_invalid;
     uint8_t us_rep, usu_rep;   /* 틱에서 마지막으로 알린 초음파 무효 상태 */
-    uint64_t us_last_ping, usu_last_ping;   /* 핑이 아예 없음(순차 발사 정지, FLT.DIST_EVENT_T) */
+    uint64_t judged_last[F1_NCH];   /* 채널마다 마지막으로 판정에 쓴 사건(I6 "처리한 거리 사건", FLT.DIST_EVENT_T) */
 } f1_health_t;
 
 typedef struct {
@@ -93,6 +93,9 @@ typedef struct {
 
 void f1h_init(f1_health_t *h, uint64_t now);
 /* 아래 초음파 핑: noecho, r(유효할 때), walk(모드 WALK), w_abs = |ω_z| [rad/s] */
+/* 이 사건을 판정에 썼다(자세가 있음, 또는 IMU 무효라 비상 경로). 자세를 못 얻어 버린 사건에는 부르지 않는다: 핑이 와도 판정이
+ * 없으면 그 채널은 일하지 않는 것이다(규칙 10, §13 #55) */
+void f1h_judged(f1_health_t *h, int ch, uint64_t t);
 void f1h_us_ping(f1_health_t *h, uint64_t t, int noecho, float r, int walk, float w_abs);
 /* 위 초음파 핑: no_response(트리거 뒤 USU.ALIVE_T 안에 에코 핀이 안 오름), noecho, r */
 void f1h_usu_ping(f1_health_t *h, uint64_t t, int no_response, int noecho, float r, float w_abs);

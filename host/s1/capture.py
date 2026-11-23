@@ -4,7 +4,7 @@
       --power usb --vbus connected --scene-down 0.9:1.1 --scene-up none --minutes 65 [--dir data/s1] [--notes "..."]
 
 - 바이트를 손대지 않고 쓴다. 10 s마다 레코드 수·CRC 오류·채널별 핑 수를 보여 준다.
-- 시작하고 1–2 s 안에 펌웨어 판(S1STAT c의 unconn)과 레지스트리 SHA(CFG)를 확인한다. 틀리면 알리고 기록을 멈춘다
+- 시작하고 1–2 s 안에 펌웨어 판(S1STAT c의 unconn·us_hold)과 레지스트리 SHA(CFG)를 확인한다. 틀리면 알리고 기록을 멈춘다
   (시험 1 T1-0.1·0.2, 2026-11-17 옛 펌웨어로 1시간을 날린 일). --no-fw-check로 무시한다.
 - 기록 중에 CRC 오류, IMU 버림 증가, 2 × SYS.LOG_STATS_T 넘는 무수신을 바로 알린다.
 - --minutes가 지나거나 Ctrl+C로 멈추면 data/s1/manifest.json에 {file, purpose, scene, power, vbus, scene_*, start, end, notes}를
@@ -48,7 +48,7 @@ class Live:
         self.counts = {}
         self.us = {0: 0, 1: 0}
         self.cfg_sha = None     # 첫 CFG의 레지스트리 SHA 앞 4 B
-        self.fw_new = None      # None = 아직 모름, True = S1STAT c에 unconn이 있음, False = 옛 펌웨어
+        self.fw_new = None      # None = 아직 모름, True = S1STAT c에 unconn·us_hold가 있음, False = 옛 펌웨어
         self._saw_b = False
         self.imu_drop = None    # 첫 줄은 기준(계수가 부팅 뒤 누적이라 앞 연결의 버림이 섞여 있다)
         self.warnings: list[str] = []
@@ -75,7 +75,7 @@ class Live:
         # 펌웨어는 1 s마다 S1STAT a, b, c 세 줄을 이 순서로 낸다. b 다음에 c 없이 a가 오면 c 줄이 없는 펌웨어다
         if s.startswith("S1STAT c"):
             if self.fw_new is None:
-                self.fw_new = "unconn=" in s
+                self.fw_new = "unconn=" in s and "us_hold=" in s
             self._saw_b = False
         elif s.startswith("S1STAT b"):
             self._saw_b = True
@@ -97,7 +97,7 @@ def fw_problems(live: Live) -> list[str] | None:
         return None
     probs = []
     if not live.fw_new:
-        probs.append("S1STAT에 unconn이 없다: 묵은 버퍼 수정(2026-11-17) 전 펌웨어다. 최신 릴리스 UF2를 다시 굽는다(T1-0.1)")
+        probs.append("S1STAT에 unconn·us_hold가 없다: 초음파 짝 수정(2026-11-23) 전 펌웨어다. 최신 릴리스 UF2를 다시 굽는다(T1-0.1)")
     host = k.sha32_of(REGISTRY_SHA256)
     if live.cfg_sha is None:
         probs.append("CFG 레코드가 없다: 레지스트리를 확인할 수 없다(T1-0.2)")

@@ -11,10 +11,11 @@
  *   4. 버튼(짧게 → 측정 요청, 길게 → 페어링 창), BLE(받은 쓰기 → BLE_IN 레코드 → f1_nav, 사건·주기 송신), UART 수신, 킵얼라이브.
  *      f1_nav는 0의 틱에서(명목 시각), 포인터 요청은 out_arb_step에서 구동한다.
  *   5. 1 s 통계 (CFG·S1INIT는 포트가 열릴 때 바퀴 맨 앞에서), USB 처리와 로그 송신.
- * 초기화 순서: 전원 스위치 → ToF(펌웨어 적재, 수백 ms) → 초음파 순차 발사 → BLE(무선 칩 펌웨어 적재) → USB 연결 →
- *   진동·중재·모드·판정·포인터 → 코어0에 준비 알림.
+ * 초기화 순서: 전원 스위치 → ToF(펌웨어 적재, 수백 ms) → 초음파 PIO 준비 → BLE(무선 칩 펌웨어 적재) → USB 연결 →
+ *   진동·중재·모드·판정·포인터 → 초음파 발사 시작 → 코어0에 준비 알림.
  *   USB를 ToF·BLE 다음에 붙이는 이유: 긴 적재 동안 tud_task를 못 불러 열거가 실패하지 않게.
  *   BLE를 초음파 다음에 두는 이유: cyw43 드라이버가 빈 PIO 상태기계를 잡는다(us_seq는 pio0 SM0–2를 고정으로 쓴다).
+ *   발사 시작(us_seq_start)은 맨 끝: 적재 동안 결과를 못 꺼내면 거리와 시각의 짝이 밀린다(§13 #55, 2026-11-23 실측).
  *   포인터는 fault_mgr_init 뒤(엔코더 이상이면 FAULT 0x0B를 그 위에 낸다). */
 #include "core1_main.h"
 
@@ -127,6 +128,7 @@ void core1_main(void) {
     f3_coord_init();
     pi_power_init(now);    /* Pi 전원 꺼짐에서 시작(EN 낮음은 pwr_sw_init) */
     int ptr_ok = out_arb_ptr_init(now);   /* 엔코더 이상이면 FAULT 0x0B(out_arb) */
+    if (us_ok) us_ok = us_seq_start();
     stat_init_report(now, (int)g_core0_stats.imu_ok, g_core0_stats.spi_whoami, tof_ok, ts.init_status, us_ok, ptr_ok, ble_ok);
     if (!g_core0_stats.imu_ok) fault_raise(FAULT_IMU, now);   /* 부팅 때 IMU가 없으면 자세가 없다(F1 비상 경로) */
     g_core1_ready = 1;

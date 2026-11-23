@@ -177,10 +177,11 @@ void stat_tick(uint64_t now_us) {
     text(now_us, s, n);
     /* ToF는 셋째 줄: 줄 b가 긴 기록에서 255 B를 넘어 끝이 잘린다. unconn(포트가 닫혀 넣지 않은 레코드)도 줄 a가 차서 여기 둔다 */
     n = snprintf(s, sizeof s,
-                 "S1STAT c tof=%lu tof_int=%lu tof_poll=%lu tof_err=%lu tof_rd_max=%lu tof_dup=%lu unconn=%lu",
+                 "S1STAT c tof=%lu tof_int=%lu tof_poll=%lu tof_err=%lu tof_rd_max=%lu tof_dup=%lu unconn=%lu "
+                 "us_hold=%lu us_sync=%lu",
                  (unsigned long)t.frames, (unsigned long)t.int_frames, (unsigned long)t.poll_frames,
                  (unsigned long)t.read_errors, (unsigned long)t.read_us_max, (unsigned long)t.int_dup,
-                 (unsigned long)r.unconn);
+                 (unsigned long)r.unconn, (unsigned long)u.holds, (unsigned long)u.resyncs);
     text(now_us, s, n);
     /* 넷째 줄(세션 1): 거리 사건 처리(§3.3)와 코어0 정지·반환점. 폐기율 = al_drop / (ev_us + ev_usu + ev_tof) (T1 층 2) */
     f4_pipe_stats_t f;

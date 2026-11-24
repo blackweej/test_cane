@@ -36,6 +36,12 @@
 #              값을 넓힌 키: PTR.PINS에 enc_sda GP4·enc_scl GP5(옛 메모 "I²C0(GP4/5)"를 값으로, SDK io_bank0.h 698·834행 I2C0 기능 확인).
 #           16 = 개발 세션 3 벤치 부분(2026-11-22). 새 키 PI.PINS {alive GP14, capture GP15}(명세 §9.2 GPIO 셋의 핀을 키로 옮김).
 #              값이 바뀐 기존 키 없음.
+#           17 = IMU.GYRO_ND 실측(2026-11-24, 사용자 지시): 0.003 → 0.0057 dps/√Hz(1시간 정지 기록의 앨런 N, 가장 큰 축 X). 바이어스 게이트(식 4-5)가
+#              넓어진다: T_still 0.5 s에서 0.0227 → 0.0342 °/s, 1 s에서 0.019 → 0.0271 °/s(D·Δt 제외).
+#           18 = STILL.TH 임시값(2026-11-24, 사용자 지시): null → prov 22.6(6면 정지 기록 + 1시간 정지 기록, results/still_th). 정지 판정이 처음 켜진다.
+#              값이 바뀐 다른 키 없음.
+#           19 = 정지 바이어스 연속 일치 규칙을 정지당 한 표로(2026-11-24, 사용자 결정 안 A). 새 키 STILL.BIAS_VOTE_GAP 5 s. 메모만 바꾼 키: STILL.BIAS_AGREE.
+#                STILL.TH prov 22.6 → 10.5(2026-11-24, 사용자 결정. 22.6은 멈추는 순간의 움직임이 바이어스에 많이 섞인다, results/still_th/th_sweep.md).
 # 코드는 이 파일에서 생성한 상수만 쓴다(직접 숫자 금지). 생성 규칙은 아래 meta.codegen.
 #
 # 갱신 절차 (설계 문서 §11.1):
@@ -45,7 +51,7 @@
 #   4. tools/gen_params.py를 돌려 생성 파일을 갱신하고 함께 커밋한다(생성 파일 손편집 금지).
 
 meta:
-  registry_version: 16
+  registry_version: 19
   source_doc: "스마트 지팡이 — 최종 설계 문서 v3 §11 (10-31), 나머지는 v2 §11, rev 24 §11"
   companion_file: "params/f2_nosing_params.yaml (Pi 측정 전용, 별도 버전. RESULT v3에 그 버전이 실린다)"
   status_codes:
@@ -123,11 +129,11 @@ keys:
     how: M3
     affects: [자세 대기, I12]
   IMU.GYRO_ND:
-    v: 0.003
+    v: 0.0057
     unit: dps/rtHz
-    status: datasheet
-    how: "M5 Allan 분산"
-    note: "설계 가정 0.003. 데이터시트는 0.005–0.008로 가정보다 크다. M5 전까지 STILL.SIG_W 유도에는 0.008을 쓴다"
+    status: measured
+    how: "M5 Allan 분산 (S1_crc1h_seq1h_indoor_1123_225325.bin)"
+    note: "앨런 편차 σ(τ) = N/√τ의 N(식 4-5 σ_b̂ = N_g/√T의 정의와 같다). τ 1 s에서 X 0.0057·Y 0.0047·Z 0.0043, 가장 큰 축을 쓴다. 흔들린 1 s 구간(2.7 %)을 빼도 0.00573으로 같다. 데이터시트식 한쪽 스펙트럼 밀도로는 √2배(X 0.0077)라 데이터시트 0.005–0.008 안이다. 실내 책상 한 자세, 한 번 켠 기록. 옛 값 0.003은 설계 가정"
     affects: [STILL.SIG_W, 창 안 드리프트(§3.1), GND.BIAS_GATE]
   IMU.GYRO_B0_MAX:
     v: 3.0
@@ -876,11 +882,11 @@ keys:
     affects: [h_ref 범위, 히스토그램 크기(GE_HREF_BINS_MAX)]
   STILL.TH:
     v: null
-    prov: null
-    prov_why: "정지 통계 Λ의 문턱 γ. 구조v3 §4.2 값 미대조. M5 정지 기록에서 Λ의 99.9 백분위로 정한다. 그 전에는 펌웨어가 부팅을 거부하지 않고 FAULT 코드 PARAM_MISSING을 낸다"
+    prov: 10.5
+    prov_why: "정지 통계 Λ의 문턱 γ. 구조v3 §4.2 값 미대조. 2026-11-24 사용자 결정: 가속도 보정(식 8-1)이 없는 지금의 값. results/still_th/th_sweep.md에서 1시간 정지 기록(−Z 위)의 99.8 %를 정지로 보면서 바이어스 회복이 나빠지기(11.02) 전인 값. 자세 몫(가속도 영점)이 0–16.6으로 달라 모든 자세에 맞는 값이 없다: +Z가 위인 자세(자세 몫 16.6)는 정지로 잡히지 않고(COLD, 안전 쪽), ±X가 위인 자세(자세 몫 0)는 약 3 °/s 회전까지 정지로 본다. 6면 영점 보정을 넣으면 3 근처로 다시 정한다. 훑기의 보행은 합성 파형이다"
     unit: none
     status: open
-    how: "M5 정지 기록, V4"
+    how: "M5 정지 기록(S1_log_still6_1124_152156 외 5개, S1_crc1h_seq1h_indoor_1123_225325, s1.still_th, biassim.th). 가속도 보정 뒤 다시, V4"
     affects: [정지 검출률, 바이어스 오염]
   STILL.WIN:
     v: null
@@ -929,7 +935,14 @@ keys:
     status: assumed
     new: true
     origin: "온도 모델 제거에 따른 대체[제안]"
-    note: "게이트에 거부된 후보가 이 횟수만큼 연속으로 서로 일치(차이 ≤ 게이트 폭)하면 실제 변화로 보고 받는다. 한 번의 느린 회전(버스 선회)은 다음 정지에서 같은 값으로 반복되기 어렵다"
+    note: "게이트에 거부된 정지가 이 횟수만큼 연속으로 서로 일치(표의 차이 ≤ 게이트 폭)하면 실제 변화로 보고 받는다. 정지 하나의 표는 하나다(2026-11-24 사용자 결정, 안 A). 한 번의 느린 회전(버스 선회)은 다음 정지에서 같은 값으로 반복되기 어렵다"
+    affects: [바이어스 추종, 오염 위험]
+  STILL.BIAS_VOTE_GAP:
+    v: 5
+    unit: s
+    status: assumed
+    new: true
+    origin: "2026-11-24 사용자 결정(안 A gap5). 정지가 끝난 뒤 이 시간 안에 다시 시작한 정지는 같은 정지로 보고 표를 새로 내지 않는다(회전 중 STILL 깜빡임). results/biassim/report.md(문턱 11.02): 2 s는 깜빡임 오염 38.6 %, 5 s 8.9 %, 10 s 3.8 %지만 10 s는 보행 5 s 반복에서 회복하지 못한다"
     affects: [바이어스 추종, 오염 위험]
   STILL.FLIP_VZ:
     v: -0.9

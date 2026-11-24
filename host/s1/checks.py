@@ -369,7 +369,8 @@ def _clock(c, b):
         return UNDECIDED, f"DEN ↔ 펄스 짝 {k.get('pairs', 0)}개로는 맞출 수 없다"
     ok = k["rms_us_max"] <= P.TIME_CLK_RESID_RMS_US and k["max_us_max"] <= P.TIME_CLK_RESID_MAX_US
     return (PASS if ok else FAIL, f"창별 RMS 최대 {k['rms_us_max']:.0f} µs, 최대 {k['max_us_max']:.0f} µs"
-            f"(TIME.CLK_RESID {P.TIME_CLK_RESID_RMS_US}·{P.TIME_CLK_RESID_MAX_US} µs), 창 {k['windows']}개")
+            f"(TIME.CLK_RESID {P.TIME_CLK_RESID_RMS_US}·{P.TIME_CLK_RESID_MAX_US} µs), 창 {k['windows']}개"
+            + (f", 짝 없는 DEN 표시 {k['unpaired']}개(펌웨어처럼 버림)" if k.get("unpaired") else ""))
 
 
 @_need_boot

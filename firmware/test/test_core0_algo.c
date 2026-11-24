@@ -1,7 +1,7 @@
 /* 코어0 algo 시험 (명세 §4.4–§4.6, 식 4-4–4-7). 정답을 아는 합성 입력으로 본다.
  *   still:    중심화 계산이 식 4-4(double 직접 계산)와 맞다, 움직이면 Λ가 크다, 무효 표본은 W′에서 빠진다,
  *             창 밖 묶음은 빠진다, STILL.TH가 없으면 STILL을 선언하지 않는다
- *   stopinit: 첫 정지, 게이트 통과 시 정지 길이 가중 평균, 거부, 연속 일치, 경과 시간으로 넓어지는 폭(식 4-5),
+ *   stopinit: 첫 정지, 게이트 통과 시 정지 길이 가중 평균, 거부, 연속 일치(정지당 한 표), 경과 시간으로 넓어지는 폭(식 4-5),
  *             중력 재정렬(식 4-6)이 비력을 e_z로 돌린다, 뒤집힘 거부
  *   sweep:    알려진 스윕에서 반환점·T̂_sw·Ψ̂(식 4-7), 작은 진폭은 반환점 아님, 축이 연직이면 전방축 */
 #include <math.h>
@@ -118,10 +118,30 @@ static void test_bias(void) {
     float r2[3] = {b1[0] - 0.01f, b1[1], b1[2]};
     CHECK(si_bias(&s, r1, 1.0f, 2000000) == SI_REJECT);
     CHECK(si_bias(&s, r2, 1.0f, 2500000) == SI_REJECT);
-    /* 같은 값이 STILL.BIAS_AGREE번 연속 → 마지막 후보로 바꾼다 */
-    int fl = 0;
-    for (int k = 0; k < P_STILL_BIAS_AGREE; k++) fl = si_bias(&s, r1, 1.0f, 3000000 + (uint64_t)k * 500000);
-    CHECK(fl == SI_AGREE && s.b[0] == r1[0] && s.L == 1.0f);
+    /* 같은 정지의 후보는 몇 번 같아도 표 하나다(정지 중 느린 회전이 바이어스가 되지 않는다) */
+    for (int k = 0; k < 10; k++) CHECK(si_bias(&s, r1, 1.0f, 3000000 + (uint64_t)k * 500000) == SI_REJECT);
+    CHECK(s.n_rej == 1);
+    /* STILL.BIAS_VOTE_GAP 안에 다시 시작한 정지는 같은 정지다 */
+    uint64_t gap = (uint64_t)P_STILL_BIAS_VOTE_GAP_US, now = 8000000;
+    si_stop_end(&s, now);
+    now += gap - 1;
+    si_stop_begin(&s, now);
+    CHECK(si_bias(&s, r1, 1.0f, now) == SI_REJECT && s.n_rej == 1);
+    /* 다른 정지의 다른 값: 받지 않는다 */
+    si_stop_end(&s, now);
+    now += gap;
+    si_stop_begin(&s, now);
+    CHECK(si_bias(&s, r2, 1.0f, now) == SI_REJECT && s.n_rej == 2);
+    /* 서로 다른 STILL.BIAS_AGREE번 연속 정지의 같은 값 → 마지막 후보로 바꾼다 */
+    int fl = SI_REJECT;
+    for (int k = 0; k < P_STILL_BIAS_AGREE; k++) {
+        CHECK(fl == SI_REJECT);
+        si_stop_end(&s, now);
+        now += gap;
+        si_stop_begin(&s, now);
+        fl = si_bias(&s, r1, 1.0f, now);
+    }
+    CHECK(fl == SI_AGREE && s.b[0] == r1[0] && s.L == 1.0f && s.n_rej == 0 && !s.open);
     /* 경과 시간 Δt만큼 넓어진다(D·Δt): 바로 뒤에는 거부되는 차가 오래 뒤에는 통과 */
     float tol0 = (float)P_GND_BIAS_GATE_K_SIGMA * P_IMU_GYRO_ND_SI / sqrtf(1.0f) + P_GND_BIAS_GATE_ABS_SI;
     float c[3] = {s.b[0] + tol0 * 1.5f, s.b[1], s.b[2]};

@@ -569,7 +569,9 @@ int main(void) {
                (unsigned long)fc.n_pulse, nm);
     }
     CHECK(has_evt(s_a, ne, 1, MD_WALK, MD_STOP, 11000 * MS, 11001 * MS));
-    CHECK(has_evt(s_a, ne, 15, 0, 1, T0, T0 + 1));                         /* FAULT 섬(PARAM_MISSING 또는 다른 코드) */
+#if defined(P_STILL_TH_MISSING) || defined(P_PTR_ENC_ZERO_MISSING)
+    CHECK(has_evt(s_a, ne, 15, 0, 1, T0, T0 + 1));                         /* 부팅 때 FAULT(PARAM_MISSING) 섬 */
+#endif
     CHECK(has_evt(s_a, ne, 8, 4 /* LOST */, -1, SIM_BLE_ON, SIM_BLE_ON + 2 * S));   /* 연결·첫 nav_input 뒤 LOST를 벗어남 */
     CHECK(has_evt(s_a, ne, 8, -1, 4 /* LOST */, SIM_BLE_OFF, SIM_BLE_OFF + 2 * (uint64_t)P_SYS_TICK_US));   /* 끊기면 다음 틱에 LOST */
     CHECK(has_evt(s_a, ne, 16, 0, -1, T0, T0 + 2 * (uint64_t)P_SYS_TICK_US));      /* 부팅 첫 틱: 포인터 중립 요청 */
@@ -586,8 +588,8 @@ int main(void) {
             s_a[i].t < 10500 * MS && ((a >> 16) & (1 << F1_USU)))
             up_alert = 1;
     }
-#ifdef P_STILL_TH_MISSING
-    CHECK(pm);   /* STILL.TH null → FAULT(PARAM_MISSING) (규칙 3) */
+#if defined(P_STILL_TH_MISSING) || defined(P_PTR_ENC_ZERO_MISSING)
+    CHECK(pm);   /* STILL.TH·PTR.ENC_ZERO 중 하나라도 null → FAULT(PARAM_MISSING) (규칙 3) */
 #else
     (void)pm;
 #endif

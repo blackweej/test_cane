@@ -97,21 +97,21 @@ def test_missing_key_is_compile_error(ascii_tmp, gcc):
     rc, h, py = generate(ascii_tmp, REGISTRY.read_text(encoding="utf-8"))
     assert rc == 0
     text = h.read_text(encoding="utf-8")
-    assert "#define P_STILL_TH_MISSING 1" in text
-    assert not re.search(r"#define P_STILL_TH\s", text)
-    rc, _ = compile_c(gcc, ascii_tmp, h, "int main(void){ return (int)(P_STILL_TH_MISSING); }")
+    assert "#define P_IMU_BIAS_REPRO_MISSING 1" in text
+    assert not re.search(r"#define P_IMU_BIAS_REPRO\s", text)
+    rc, _ = compile_c(gcc, ascii_tmp, h, "int main(void){ return (int)(P_IMU_BIAS_REPRO_MISSING); }")
     assert rc == 0
-    rc, err = compile_c(gcc, ascii_tmp, h, "int main(void){ float x = P_STILL_TH; return (int)x; }")
-    assert rc != 0 and "P_STILL_TH" in err
+    rc, err = compile_c(gcc, ascii_tmp, h, "int main(void){ float x = P_IMU_BIAS_REPRO; return (int)x; }")
+    assert rc != 0 and "P_IMU_BIAS_REPRO" in err
 
     spec = importlib.util.spec_from_file_location("gen_py_params", py)
     mod = importlib.util.module_from_spec(spec)
     sys.modules["gen_py_params"] = mod
     spec.loader.exec_module(mod)
-    assert mod.params.STILL_TH_MISSING is True
+    assert mod.params.IMU_BIAS_REPRO_MISSING is True
     with pytest.raises(AttributeError):
-        _ = mod.params.STILL_TH  # key-ref: missing-ok (규칙 3: 값 없는 키는 속성이 없다)
-    assert "STILL.TH" in mod.MISSING
+        _ = mod.params.IMU_BIAS_REPRO  # key-ref: missing-ok (규칙 3: 값 없는 키는 속성이 없다)
+    assert "IMU.BIAS_REPRO" in mod.MISSING
 
 
 def test_provisional_and_on_off_keys(ascii_tmp):

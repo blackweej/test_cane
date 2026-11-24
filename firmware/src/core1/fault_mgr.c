@@ -4,6 +4,7 @@
 #include "ble_svc.h"
 #include "log_frame.h"
 #include "out_arb.h"
+#include "params.h"   /* P_PTR_ENC_ZERO_MISSING. 빠지면 #ifdef가 말없이 거짓이 된다 */
 #include "rec.h"
 #include "still.h"
 

@@ -122,6 +122,7 @@ void __not_in_flash_func(still_det_batch)(uint64_t now) {
             m.type = C0_MOVING;
             m.t = now;
             push_msg(&m);
+            si_stop_end(&s_si, now);
             s_state = ST_MOVING;
             return;
         }
@@ -137,6 +138,7 @@ void __not_in_flash_func(still_det_batch)(uint64_t now) {
     }
     if (st.w < (uint32_t)P_STILL_WIN_SAMPLES) return;   /* 창이 아직 차지 않음: 판단을 미룬다 */
     if (st.still) {   /* STILL 진입 */
+        si_stop_begin(&s_si, now);
         apply_stop(&st, now, C0_STILL);
         still_window(&s_still, now, win, &s_acc);
         s_t_reapply = now + (uint64_t)P_STILL_REAPPLY_T_US;

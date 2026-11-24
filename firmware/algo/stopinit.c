@@ -13,6 +13,15 @@ void ALGO_RAM(si_init)(si_t *s) {
     for (unsigned i = 0; i < sizeof *s; i++) p[i] = 0;
 }
 
+void ALGO_RAM(si_stop_begin)(si_t *s, uint64_t now) {
+    if (!s->had_stop || now - s->t_stop_end >= (uint64_t)P_STILL_BIAS_VOTE_GAP_US) s->open = 0;   /* 다른 정지: 새 표 */
+}
+
+void ALGO_RAM(si_stop_end)(si_t *s, uint64_t now) {
+    s->t_stop_end = now;
+    s->had_stop = 1;
+}
+
 static float abs_f(float x) { return x < 0.0f ? -x : x; }
 
 /* 이웃한 두 후보가 일치하는가: 축마다 차 ≤ k·σ_b̂ + abs (연속 일치 규칙, 명세 §4.5 [제안]) */
@@ -35,6 +44,7 @@ int ALGO_RAM(si_bias)(si_t *s, const float bc[3], float T_still, uint64_t now) {
         s->t_accept = now;
         s->have = 1;
         s->n_rej = 0;
+        s->open = 0;
         return fl;
     }
     uint64_t d = now > s->t_accept ? now - s->t_accept : 0u;
@@ -51,16 +61,21 @@ int ALGO_RAM(si_bias)(si_t *s, const float bc[3], float T_still, uint64_t now) {
         s->L = L < P_STILL_BIAS_WMAX_SI ? L : P_STILL_BIAS_WMAX_SI;
         s->t_accept = now;
         s->n_rej = 0;
+        s->open = 0;
         return SI_ACCEPT;
     }
-    /* 거부: 후보를 보관하고, STILL.BIAS_AGREE번 연속으로 이웃끼리 일치하면 마지막 후보를 받는다 */
-    if (s->n_rej == SI_AGREE_MAX) {
-        for (int k = 1; k < SI_AGREE_MAX; k++)
-            for (int i = 0; i < 3; i++) s->rej[k - 1][i] = s->rej[k][i];
-        s->n_rej--;
+    /* 거부: 이 정지의 표로 보관한다(같은 정지의 재적용은 덮어쓴다). 서로 다른 STILL.BIAS_AGREE번 연속 정지의 표가 이웃끼리 일치하면
+     * 마지막 후보를 받는다 */
+    if (!s->open) {
+        if (s->n_rej == SI_AGREE_MAX) {
+            for (int k = 1; k < SI_AGREE_MAX; k++)
+                for (int i = 0; i < 3; i++) s->rej[k - 1][i] = s->rej[k][i];
+            s->n_rej--;
+        }
+        s->n_rej++;
+        s->open = 1;
     }
-    for (int i = 0; i < 3; i++) s->rej[s->n_rej][i] = bc[i];
-    s->n_rej++;
+    for (int i = 0; i < 3; i++) s->rej[s->n_rej - 1][i] = bc[i];
     if (s->n_rej >= P_STILL_BIAS_AGREE) {
         int ok = 1;
         for (int k = s->n_rej - P_STILL_BIAS_AGREE + 1; k < s->n_rej; k++)
@@ -70,6 +85,7 @@ int ALGO_RAM(si_bias)(si_t *s, const float bc[3], float T_still, uint64_t now) {
             s->L = T_still < P_STILL_BIAS_WMAX_SI ? T_still : P_STILL_BIAS_WMAX_SI;
             s->t_accept = now;
             s->n_rej = 0;
+            s->open = 0;
             return SI_AGREE;
         }
     }

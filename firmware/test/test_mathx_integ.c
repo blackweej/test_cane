@@ -3,7 +3,7 @@
  * 입력 세 가지를 각각 5 s(IMU.ODR × 5 s 표본) 동안:
  *   A. 일정 각속도 3 rad/s (축 (1,2,3)/√14)
  *   B. 1 Hz 스윕 ω_z = A·sin(2π·t), A = 190 °/s (명세 §4.3 "스윕 최대 190 °/s")
- *   C. 잡음: 축마다 백색 가우스, σ = IMU.GYRO_ND × √(ODR/2) (나이퀴스트 대역)
+ *   C. 잡음: 축마다 백색 가우스, σ = IMU.GYRO_ND × √ODR (앨런 N: 평균 시간 τ에서 N/√τ, 한 표본 τ = 1/ODR)
  * 오차 = 두 쿼터니언 사이 회전각 2·atan2(‖v‖, |w|)(double). 문턱 0.01° (M5 5 s 드리프트 0.1°의 10 %). */
 #include <math.h>
 #include <stdint.h>
@@ -63,7 +63,7 @@ static void omega_at(int which, long k, double t, double out[3]) {
         out[0] = 0; out[1] = 0;
         out[2] = SWEEP_AMP_DPS * M_PI / 180.0 * sin(2.0 * M_PI * SWEEP_HZ * t);
     } else {
-        double sigma = (double)P_IMU_GYRO_ND_SI * sqrt((double)P_IMU_ODR / 2.0);
+        double sigma = (double)P_IMU_GYRO_ND_SI * sqrt((double)P_IMU_ODR);
         for (int i = 0; i < 3; i++) out[i] = sigma * grand();
     }
 }
@@ -109,7 +109,7 @@ int main(void) {
         printf("%-24s 표본 %ld  최대 오차 %.3e °  문턱 %.2f °  %s\n", names[i], n, e, TOL_DEG, ok ? "통과" : "실패");
         if (!ok) fail = 1;
     }
-    printf("잡음 σ = %.4g rad/s (IMU.GYRO_ND %s)\n", (double)P_IMU_GYRO_ND_SI * sqrt((double)P_IMU_ODR / 2.0),
+    printf("잡음 σ = %.4g rad/s (IMU.GYRO_ND %s)\n", (double)P_IMU_GYRO_ND_SI * sqrt((double)P_IMU_ODR),
 #ifdef P_IMU_GYRO_ND_PROVISIONAL
            "PROVISIONAL"
 #else

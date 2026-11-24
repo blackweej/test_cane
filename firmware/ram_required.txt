@@ -19,6 +19,8 @@ still_sample
 still_block
 still_eval
 si_bias
+si_stop_begin
+si_stop_end
 si_gravity
 sw_sample
 q_rotate

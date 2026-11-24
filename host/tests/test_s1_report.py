@@ -16,7 +16,8 @@ DUR_MIN = 10.0
 
 def synth(dur_s=DUR_S, t_boot=1_000_000, down_r=1.0, up_r=None, false_up_at=(), drop_down=(), drop_imu=(),
           corrupt_at=None, seed=1, fast_gyro_at=(), accel_sat_at=(), tof_period_us=None, tof_dup=False,
-          old_fw=False, sha=None, gap=None, stat_drop=None, pipe=True, pose_drop=0, fw_stage=None, extra=(), us_lag=0):
+          old_fw=False, sha=None, gap=None, stat_drop=None, pipe=True, pose_drop=0, fw_stage=None, extra=(), us_lag=0,
+          den_extra_at_us=()):
     """old_fw: S1STAT c 줄이 없는 펌웨어(묵은 버퍼 수정 전). sha: CFG의 레지스트리 SHA 앞 4 B(기본 = 호스트).
     pipe: S1STAT d(판정 경로, 개발 세션 1 펌웨어) 줄을 낸다. pose_drop: 그 줄의 al_drop(초마다 늘어남).
     fw_stage: CFG의 펌웨어 판(1 = S1 로그 빌드, 11 = 개발 세션 1). 기본은 old_fw면 1, 아니면 11.
@@ -57,6 +58,7 @@ def synth(dur_s=DUR_S, t_boot=1_000_000, down_r=1.0, up_r=None, false_up_at=(), 
     t_s = t_boot + (np.arange(n_imu) * 1e6 / P.IMU_ODR).astype(np.int64)
     ts = 5000 + np.arange(n_imu) * 24
     den_idx = set(np.searchsorted(t_s, t0s).tolist())
+    den_idx |= set(np.searchsorted(t_s, t_boot + np.asarray(den_extra_at_us, np.int64)).tolist())   # 가짜 DEN 표시
     for i in range(n_imu):
         if i in drop_imu:
             continue
@@ -154,6 +156,17 @@ def test_clean_log_measures():
     assert b.clock["pairs"] == b.us["down"].pings and b.clock["rms_us_max"] < 400  # 합성 DEN 지연 0–600 µs 균등
     assert b.stall_gaps == 0 and b.stall_list == [] and b.drop_spans == []
     assert b.stat["unconn"] == 0
+
+
+def test_clock_spurious_den_mark_is_not_paired():
+    """이미 쓴 펄스 뒤에 찍힌 가짜 DEN 표시(2026-11-23 1시간 기록의 4105.8 s)는 짝짓지 않는다(펌웨어 clock_map과 같다)"""
+    clean = analyze.analyze_bytes(synth()).boots[0].clock
+    for frame, ms in ((60, 20), (61, 12), (62, 30)):      # 진짜 표시 12–30 ms 뒤(판독은 펄스에서 US.FRAME/2 안)
+        pulse = frame * P.US_FRAME_US
+        c = analyze.analyze_bytes(synth(den_extra_at_us=(pulse + ms * 1000,))).boots[0].clock
+        assert c["unpaired"] == 1 and c["pairs"] == clean["pairs"]
+        assert c["max_us_max"] == clean["max_us_max"]
+    assert clean["unpaired"] == 0 and clean["unpaired_t_us"] == []
 
 
 def test_all_pass(tmp_path):

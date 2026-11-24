@@ -227,13 +227,15 @@ def _imu(recs) -> dict:
 
 def _clock(imu_recs, down_t: np.ndarray) -> dict:
     """펌웨어 clock_map과 같은 짝짓기로 호스트에서 다시 맞춘다: DEN 표시가 새로 선 표본 ↔ 그 판독 전 가장 최근 펄스
-    (판독 − 펄스 ≤ US.FRAME/2). 창 TIME.CLK_WIN마다 1차 맞춤의 잔차 RMS·최대(창 중 최대)."""
-    out = {"pairs": 0, "rms_us_max": None, "max_us_max": None, "windows": 0}
+    (판독 − 펄스 ≤ US.FRAME/2). 쓴 펄스와 그 앞 펄스는 버린다(가짜 DEN 표시가 이미 쓴 펄스에 다시 붙지 않는다).
+    못 지은 표시 수 = unpaired, 그 판독 시각 = unpaired_t_us(처음 20개). 창 TIME.CLK_WIN마다 1차 맞춤의 잔차 RMS·최대(창 중 최대)."""
+    out = {"pairs": 0, "unpaired": 0, "unpaired_t_us": [], "rms_us_max": None, "max_us_max": None, "windows": 0}
     if not imu_recs or len(down_t) == 0:
         return out
     prev = False
     hi = 0
     last_ts = None
+    used = -1          # 마지막으로 쓴 펄스 번호
     pairs = []
     for r in imu_recs:
         _, _, ts, fl = k.decode_imu_payload(r.payload)
@@ -243,8 +245,13 @@ def _clock(imu_recs, down_t: np.ndarray) -> dict:
         den = bool(fl & k.IMU_FLAG_DEN)
         if den and not prev:
             i = int(np.searchsorted(down_t, r.t_us, side="right")) - 1
-            if i >= 0 and r.t_us - down_t[i] <= P.US_FRAME_US // 2:
+            if i > used and r.t_us - down_t[i] <= P.US_FRAME_US // 2:
+                used = i
                 pairs.append(((hi * TS_WRAP + ts) * P.IMU_TS_LSB_US, int(down_t[i])))
+            else:
+                out["unpaired"] += 1
+                if len(out["unpaired_t_us"]) < 20:
+                    out["unpaired_t_us"].append(int(r.t_us))
         prev = den
     out["pairs"] = len(pairs)
     if len(pairs) < 3:

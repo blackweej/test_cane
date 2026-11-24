@@ -2,6 +2,7 @@
  * 코어0 규칙(규칙 5): SDK·libm·memcpy 없음, 64비트 정수↔float 변환 없음(시간 차는 32비트로 묶는다). 모든 함수 RAM. */
 #include "still_det.h"
 
+#include "acc_cal.h"
 #include "act_span.h"
 #include "att_prop.h"
 #include "clock_map.h"
@@ -42,7 +43,7 @@ void __not_in_flash_func(still_det_init)(void) {
 
 void __not_in_flash_func(still_det_sample)(const float w[3], const int16_t acc_raw[3], uint64_t t) {
     float f[3];
-    for (int i = 0; i < 3; i++) f[i] = (float)acc_raw[i] * P_IMU_SENS_XL_SI;   /* VERIFY: 보정 레코드 oᵢ·kᵢ(식 8-1)는 세션 4 */
+    acc_cal_apply(acc_raw, f);   /* (식 8-1)의 역 */
     const float *b = att_prop_bias();
     still_sample(&s_still, f, w, b, !as_in(&s_span, t));   /* 구동 구간(ACT_SPAN + IMU.T_SETTLE) 표본은 V에서 뺀다 */
     float wmb[3] = {w[0] - b[0], w[1] - b[1], w[2] - b[2]};

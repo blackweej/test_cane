@@ -1,12 +1,14 @@
 /* 코어0 algo 시험 (명세 §4.4–§4.6, 식 4-4–4-7). 정답을 아는 합성 입력으로 본다.
  *   still:    중심화 계산이 식 4-4(double 직접 계산)와 맞다, 움직이면 Λ가 크다, 무효 표본은 W′에서 빠진다,
  *             창 밖 묶음은 빠진다, STILL.TH가 없으면 STILL을 선언하지 않는다
+ *   acc_cal:  알려진 o·k로 만든 원시값을 되돌린다(식 8-1)
  *   stopinit: 첫 정지, 게이트 통과 시 정지 길이 가중 평균, 거부, 연속 일치(정지당 한 표), 경과 시간으로 넓어지는 폭(식 4-5),
  *             중력 재정렬(식 4-6)이 비력을 e_z로 돌린다, 뒤집힘 거부
  *   sweep:    알려진 스윕에서 반환점·T̂_sw·Ψ̂(식 4-7), 작은 진폭은 반환점 아님, 축이 연직이면 전방축 */
 #include <math.h>
 #include <stdio.h>
 
+#include "acc_cal.h"
 #include "params.h"
 #include "quat.h"
 #include "still.h"
@@ -97,6 +99,25 @@ static void test_still_moving(void) {
     still_eval(&st, t, 2000000ull, 0, &s);
     printf("움직임 Λ: %.1f\n", s.lambda);
     CHECK(s.lambda > 100.0f);
+}
+
+/* (식 8-1) 알려진 o·k를 넣어 만든 원시값 f = o + k·f_참을 보정하면 f_참이 나온다(원시 1 LSB 반올림 안) */
+static void test_acc_cal(void) {
+    const double o[3] = {P_CAL_ACC_O_X_SI, P_CAL_ACC_O_Y_SI, P_CAL_ACC_O_Z_SI}, k[3] = {P_CAL_ACC_K_X, P_CAL_ACC_K_Y, P_CAL_ACC_K_Z};
+    const double dir[7][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}, {0.6, -0.48, 0.64}};
+    for (int d = 0; d < 7; d++) {
+        int16_t raw[3];
+        for (int i = 0; i < 3; i++) raw[i] = (int16_t)lround((o[i] + k[i] * G_STD * dir[d][i]) / P_IMU_SENS_XL_SI);
+        float f[3];
+        acc_cal_apply(raw, f);
+        for (int i = 0; i < 3; i++) CHECK(fabs(f[i] - G_STD * dir[d][i]) < 0.6 * P_IMU_SENS_XL_SI);
+    }
+    /* 보정 부호가 뒤집히면 걸린다: 영점만 있는 원시값은 0에 가깝다 */
+    int16_t z[3];
+    for (int i = 0; i < 3; i++) z[i] = (int16_t)lround(o[i] / P_IMU_SENS_XL_SI);
+    float f0[3];
+    acc_cal_apply(z, f0);
+    for (int i = 0; i < 3; i++) CHECK(fabsf(f0[i]) < 0.6f * P_IMU_SENS_XL_SI);
 }
 
 static void test_bias(void) {
@@ -223,6 +244,7 @@ static void test_sweep(void) {
 int main(void) {
     test_still_static();
     test_still_moving();
+    test_acc_cal();
     test_bias();
     test_gravity();
     test_sweep();

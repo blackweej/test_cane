@@ -2,8 +2,8 @@
 #ifndef CANE_GEN_PARAMS_H
 #define CANE_GEN_PARAMS_H
 
-#define P_REGISTRY_VERSION 20
-#define P_REGISTRY_SHA256 "50553938abad707264a901f89d5a07ad8c35fe8b13db81503f0766dc68b0f171"
+#define P_REGISTRY_VERSION 21
+#define P_REGISTRY_SHA256 "531d94b21dc3c3d24a45eccbc5187fab2bf9984370260d2d56f6fbbb1fd6426d"
 /* 표준 중력: mg 단위의 정의(meta.codegen.si_extra) */
 #define G_STD 9.80665f
 
@@ -239,9 +239,9 @@
 #define P_TOF_INT_DELAY_US 0
 #define P_TOF_INT_DELAY_PROVISIONAL 1
 /* TOF.INT_T [ms] open · PROVISIONAL */
-#define P_TOF_INT_T 20
-#define P_TOF_INT_T_SI 0.02f
-#define P_TOF_INT_T_US 20000
+#define P_TOF_INT_T 14
+#define P_TOF_INT_T_SI 0.014f
+#define P_TOF_INT_T_US 14000
 #define P_TOF_INT_T_PROVISIONAL 1
 /* TOF.BOOT_T [ms] pending · PROVISIONAL */
 #define P_TOF_BOOT_T 500

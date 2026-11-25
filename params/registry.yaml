@@ -43,6 +43,7 @@
 #           19 = 정지 바이어스 연속 일치 규칙을 정지당 한 표로(2026-11-24, 사용자 결정 안 A). 새 키 STILL.BIAS_VOTE_GAP 5 s. 메모만 바꾼 키: STILL.BIAS_AGREE.
 #                STILL.TH prov 22.6 → 10.5(2026-11-24, 사용자 결정. 22.6은 멈추는 순간의 움직임이 바이어스에 많이 섞인다, results/still_th/th_sweep.md).
 #           20 = 가속도 보정을 앞당김(2026-11-24, 사용자 지시, 세션 4에서). 새 키 CAL.ACC_O·CAL.ACC_K(임시, 이 장치의 6면 정지 기록). STILL.TH prov 10.5 → 3.0.
+#           21 = TOF.INT_T prov 20 → 14 ms(2026-11-25, 사용자 지시, 시험값): 8×8 ToF가 15 Hz로 돌게(UM3109 §4.6 적분 네 번). 값이 바뀐 다른 키 없음.
 # 코드는 이 파일에서 생성한 상수만 쓴다(직접 숫자 금지). 생성 규칙은 아래 meta.codegen.
 #
 # 갱신 절차 (설계 문서 §11.1):
@@ -52,7 +53,7 @@
 #   4. tools/gen_params.py를 돌려 생성 파일을 갱신하고 함께 커밋한다(생성 파일 손편집 금지).
 
 meta:
-  registry_version: 20
+  registry_version: 21
   source_doc: "스마트 지팡이 — 최종 설계 문서 v3 §11 (10-31), 나머지는 v2 §11, rev 24 §11"
   companion_file: "params/f2_nosing_params.yaml (Pi 측정 전용, 별도 버전. RESULT v3에 그 버전이 실린다)"
   status_codes:
@@ -545,14 +546,14 @@ keys:
     affects: [시각 정렬 상수]
   TOF.INT_T:
     v: null
-    prov: 20
-    prov_why: "적분 시간. ULD 설정값. 표본 시각 계산(적분 가운데)에 필요"
+    prov: 14
+    prov_why: "적분 한 번의 길이(ULD 설정값). UM3109 Rev 7 §4.6: 8×8은 적분 네 번이고 '합 + 1 ms'가 측정 주기보다 커지면 센서가 주기를 늘린다. 20 ms면 81 ms > 66.7 ms라 실측 주기가 89–91.5 ms(10.9–11.2 Hz)였다(2026-11-23·24 기록 7개). 실측 여분 약 9–11 ms(실측 − 4 × 20)를 넣어 4 × 14 + 11 ≤ 67 ms가 되게 잡은 시험값(2026-11-25 사용자 지시). 빛을 덜 모아 먼 거리·햇빛에 약해질 수 있다(유효 존으로 확인). 표본 시각 식은 아직 적분 한 번 기준이다(명세 §13 #58)"
     unit: ms
     status: open
     new: true
     origin: "설계 §3.3 '표본 시각은 적분 구간의 가운데'"
-    how: "M8 설정과 함께 고정"
-    affects: [ToF 표본 시각]
+    how: "M8 설정과 함께 고정. T1-1.15 주기, T1-1.16 유효 존"
+    affects: [ToF 표본 시각, TOF.RATE]
   TOF.BOOT_T:
     v: null
     prov: 500

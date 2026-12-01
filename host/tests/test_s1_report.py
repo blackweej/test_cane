@@ -372,6 +372,27 @@ def test_length_only_for_long_purposes():
     assert {r.item.id: r for r in le.rows}["T1-0.6"].result == "FAIL"
 
 
+def test_up_ping_gap_limit_follows_frame_and_noecho():
+    """T1-2.7: 위 핑 간격 상한 = US.FRAME + US.NOECHO_MAX(위 핑이 아래 에코 끝에 매인다), 아래(T1-2.6)는 1/USU.RATE_MIN 그대로.
+    바퀴 하나를 놓친 간격(2·FRAME)은 위 상한도 넘는다."""
+    up = checks._ping_gap_limit_ms("up")
+    down = checks._ping_gap_limit_ms("down")
+    assert up == pytest.approx((P.US_FRAME_US + P.US_NOECHO_MAX_US) / 1000)
+    assert down == pytest.approx(1000 / P.USU_RATE_MIN_SI)
+    assert down < up < 2 * P.US_FRAME_US / 1000
+    rep = analyze.analyze_bytes(synth(), scene_down=(0.9, 1.1), scene_up="none")
+    b = rep.boots[0]
+    ctx = checks.Ctx(BENCH, rep, DUR_MIN)
+    items = {i.id: i for i in checks.T1_ITEMS}
+    assert items["T1-2.7"].judge(ctx)[0] == "PASS"
+    b.us["up"].interval_max_ms = up - 1.0          # 아래 거리가 바뀌어 위 핑이 바퀴 안에서 움직임: 정상
+    assert items["T1-2.7"].judge(ctx)[0] == "PASS"
+    b.us["up"].interval_max_ms = 2 * P.US_FRAME_US / 1000   # 바퀴 하나를 놓침
+    assert items["T1-2.7"].judge(ctx)[0] == "FAIL"
+    b.us["down"].interval_max_ms = down + 1.0      # 아래 기준은 그대로
+    assert items["T1-2.6"].judge(ctx)[0] == "FAIL"
+
+
 def test_item_ids_are_unique_and_layered():
     ids = [i.id for i in checks.ITEMS]
     assert len(ids) == len(set(ids))

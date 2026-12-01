@@ -47,6 +47,7 @@ SLEW_F32_TOL = 1e-3           # 경사 속도 비교의 f32 반올림 여유(상
 # 세션 2 벤치 기록의 목적(s1.capture --purpose). 시험 1은 1시간 기록 말고도 이 기록들을 세션 2 항목에만 쓴다
 S2_PURPOSES = ("ptr", "ptr_stall", "ptr_slip", "ptr_behind", "ble", "i17", "meas", "tmo")   # i17·meas·tmo는 세션 3
 MS_PER_S = 1000.0             # 단위 정의
+US_PER_MS = 1000.0            # 단위 정의
 MILLI = 1000.0                # odr_mhz(mHz) → Hz
 V0_SCENES = {"indoor": "실내", "sidewalk": "보도", "slope": "경사", "curb": "연석", "sunlight": "직사광",
              "oblique_sweep": "비스듬한 스윕"}
@@ -394,13 +395,23 @@ def _frame(c, b):
     return (PASS if ok else FAIL), v
 
 
+def _ping_gap_limit_ms(ch: str) -> float:
+    """핑 간격 상한. 아래: 1/USU.RATE_MIN. 위: US.FRAME + US.NOECHO_MAX(2026-12-01 사용자 결정).
+    위 트리거는 아래 에코가 끝난 뒤 US.GUARD에 나가고(명세 §5.6 us_seq 2–3단계), 아래 듣기는 US.NOECHO_MAX에서 끊기므로
+    (us_seq.c down_wait) 바퀴 안의 위 핑 자리가 최대 US.NOECHO_MAX만큼 움직인다. 정상 순차기에서 위 핑 간격 < FRAME + NOECHO_MAX,
+    바퀴 하나를 놓치면 ≥ 2·FRAME − NOECHO_MAX라 여전히 FAIL이다. 1 s 창 최저 ≥ USU.RATE_MIN은 두 채널 같다."""
+    if ch == "up":
+        return (P.US_FRAME_US + P.US_NOECHO_MAX_US) / US_PER_MS
+    return MS_PER_S / P.USU_RATE_MIN_SI
+
+
 def _us_rate(ch):
     @_need_boot
     def j(c, b):
         u = b.us[ch]
         if u.pings < 2:
             return FAIL, f"핑 {u.pings}개"
-        lim_ms = MS_PER_S / P.USU_RATE_MIN_SI
+        lim_ms = _ping_gap_limit_ms(ch)
         ok = u.rate_min_window_hz >= P.USU_RATE_MIN_SI and 0 < u.interval_max_ms <= lim_ms
         v = f"1 s 창 최저 {u.rate_min_window_hz:g} Hz, 평균 {u.rate_mean_hz:.2f} Hz, 핑 간격 최대 {u.interval_max_ms:.1f} ms"
         if u.interval_max_at_s is not None:
@@ -515,8 +526,9 @@ def _hour(c):
 # ---------------------------------------------------------------- 항목 표
 
 def _rate_item(n, ch, name):
+    gap = "US.FRAME + US.NOECHO_MAX(위 핑은 아래 에코 끝에 매여 바퀴 안에서 움직인다)" if ch == "up" else "1/USU.RATE_MIN"
     return Item(f"T1-2.{n}", f"{name} 초음파 주기", JUDGE,
-                "1 s 창 최저 ≥ USU.RATE_MIN, 핑 간격 최대 ≤ 1/USU.RATE_MIN",
+                f"1 s 창 최저 ≥ USU.RATE_MIN, 핑 간격 최대 ≤ {gap}",
                 "같은 때 T1-0.5 공백이나 oth_drop이 있으면 기록 경로, 아니면 순차기(us_seq)·바퀴(T1-2.5)", "C2",
                 _us_rate(ch))
 

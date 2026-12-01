@@ -55,5 +55,10 @@ int main(void) {
     int last = 0;
     for (size_t i = 0; i + 1 < n; i += 2u + t[i + 1]) last = t[i];
     check("metrics 0x0A까지만", n > 0 && last == BLE_MET_PTR_SLIP);
+
+    uint8_t a[SYNC_ACK_LEN];
+    check("sync_ack 상태 0(저장 대기) 보내지 않음", sync_ack_encode(a, 7, SYNC_ACK_APPLIED) == 0);
+    check("sync_ack 상태 1·6은 보냄", sync_ack_encode(a, 7, SYNC_ACK_SAVED) == SYNC_ACK_LEN &&
+                                         sync_ack_encode(a, 7, SYNC_ACK_SAME) == SYNC_ACK_LEN && a[2] == SYNC_ACK_SAME);
     return fails ? 1 : 0;
 }

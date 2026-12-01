@@ -37,10 +37,23 @@ typedef struct {
     uint32_t samples;  /* samples_ref (≥ 1) */
 } f5_ref_t;
 
+/* 등록 후보(§6.6 "등록", §9.3 reg_candidate). 경고 비트: bit0 sd > F2.REG_SD_WARN, bit1 FIRST_FROM_IMU 단 포함, bit2 균일성 심함 */
+enum { F5_WARN_SD = 1u << 0, F5_WARN_FIRST_FROM_IMU = 1u << 1, F5_WARN_SEVERE = 1u << 2 };
+typedef struct {
+    float med;                  /* 쓸 수 있는 단의 중앙값 [m] (f5_uniformity와 같은 값) */
+    float sd;                   /* 그 단들의 표본 표준편차 [m] (분모 n − 1) */
+    uint8_t n;                  /* 쓸 수 있는 단 수 */
+    float h[P_F2_STEPS_MAX];    /* 쓸 수 있는 단의 h, 입력 순서 [m] */
+    uint8_t warn;               /* F5_WARN_* */
+} f5_cand_t;
+
 int f5_usable(uint8_t flags);
 /* (식 6-8) 균일성 3상태. n_steps ≤ P_F2_STEPS_MAX */
 void f5_uniformity(const f5_step_t *steps, int n_steps, f5_unif_t *out);
 /* (식 6-7) 기준 비교 단계 −2…+2. 중앙값이 없거나(u->has_med = 0) 기준이 없으면(ref = 0) F5_LEVEL_NONE */
 int8_t f5_compare(const f5_unif_t *u, const f5_ref_t *ref);
+/* 등록 후보. u는 같은 steps로 낸 f5_uniformity 결과. 반환 1 = 후보를 보낸다(n ≥ F2.REG_MIN_STEPS),
+ * 0 = 단 수 부족(F2_STATUS 0x86, 등록 플래그 유지). 어느 쪽이든 out->n을 채운다 */
+int f5_reg_candidate(const f5_step_t *steps, int n_steps, const f5_unif_t *u, f5_cand_t *out);
 
 #endif

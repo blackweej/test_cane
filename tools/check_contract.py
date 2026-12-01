@@ -70,6 +70,29 @@ def check_gatt_uuids() -> list[str]:
     return bad
 
 
+def check_gatt_security(text: str | None = None) -> list[str]:
+    """명세 §9.3 "쓰기 특성은 모두 암호화 연결을 요구한다"가 BTstack에서 실제로 걸리는지.
+    WRITE·WRITE_WITHOUT_RESPONSE 특성마다 WRITE_ENCRYPTED와 ENCRYPTION_KEY_SIZE_16이 함께 있어야 한다.
+    BTstack(pico-sdk 2.3.1 lib/btstack/src/ble/att_db.c att_validate_security 397–432행)은 보안 수준 1(ENCRYPTED)에서
+    속성 플래그의 키 길이 4비트(flags >> 12)가 0이면 검사하지 않고 통과시킨다. compile_gatt.py(tool/compile_gatt.py
+    285–355행)는 WRITE_ENCRYPTED만으로는 그 4비트를 채우지 않는다. 2026-11-29 실측: 페어링 없이(ble_enc 0) 쓰기가 받아졌다.
+    반환: 어긴 특성 목록."""
+    gatt = GATT.read_text(encoding="utf-8") if text is None else text
+    bad = []
+    for line in gatt.splitlines():
+        s = line.strip()
+        if not s.startswith("CHARACTERISTIC"):
+            continue
+        parts = [p.strip() for p in s.split(",")]
+        flags = set(re.findall(r"[A-Z][A-Z0-9_]*", " ".join(parts[2:])))
+        if not flags & {"WRITE", "WRITE_WITHOUT_RESPONSE"}:
+            continue
+        miss = [f for f in ("WRITE_ENCRYPTED", "ENCRYPTION_KEY_SIZE_16") if f not in flags]
+        if miss:
+            bad.append(f"cane.gatt: {parts[1]} 쓰기 특성에 {'·'.join(miss)}가 없다(암호화가 걸리지 않는다)")
+    return bad
+
+
 def default_harness() -> Path:
     for name in ("contract_vec.exe", "contract_vec"):
         for sub in ("", "firmware/test", "test"):
@@ -154,6 +177,14 @@ def py_dec_f3(b: bytes) -> str:
         return "REJECT"
     return (f"req_id={r.req_id} status={r.status} dir={r.direction} unif={r.uniformity} level={r.level} "
             f"n={r.n} calib={r.calib_id}")
+
+
+def py_dec_ref_sync(b: bytes) -> str:
+    try:
+        c = ble.decode_ref_sync_chunk(b)
+    except ble.DecodeError:
+        return "REJECT"
+    return f"ver={c.version} off={c.offset} total={c.total} len={len(c.data)}"
 
 
 def py_dec_frame(b: bytes) -> str:
@@ -301,6 +332,27 @@ def build_cases(g: dict):
                   f"n={args[5]} calib={args[6]}")
         cases.append((f"ble.{name}", py, ["f3_result", *args], v["hex"], "f3_result", expect))
 
+    v = B["reg_candidate"]
+    f = v["fields"]
+    assert f["n"] == len(f["risers_0p1mm"])
+    warn = lead_int(f["warn"])
+    py = ble.encode_reg_candidate(f["median_0p1mm"], f["sd_0p1mm"], f["risers_0p1mm"], warn)
+    cases.append(("ble.reg_candidate", py, ["reg_candidate", f["median_0p1mm"], f["sd_0p1mm"], warn, f["n"],
+                                            *f["risers_0p1mm"]], v["hex"], None, None))
+
+    for name in ("sync_ack_applied", "sync_ack_same"):
+        v = B[name]
+        f = v["fields"]
+        args = [f["version"], lead_int(f["status"])]
+        cases.append((f"ble.{name}", ble.encode_sync_ack(*args), ["sync_ack", *args], v["hex"], None, None))
+
+    v = B["ref_sync_chunk"]   # 앱 → 지팡이: 펌웨어는 디코더만(cargs None)
+    f = v["fields"]
+    data = f["data_ascii"].encode("utf-8")
+    py = ble.encode_ref_sync_chunk(f["version"], f["offset"], f["total"], data)
+    cases.append(("ble.ref_sync_chunk", py, None, v["hex"], "ref_sync",
+                  f"ver={f['version']} off={f['offset']} total={f['total']} len={len(data)}"))
+
     U = g["uart"]
     for name, maker in (("ping", uart.encode_ping), ("ack", uart.encode_ack)):
         v = U[name]
@@ -430,17 +482,20 @@ def main(argv=None):
     for name, py, cargs, want_hex, dkind, expect_dec in build_cases(g):
         want_hex = norm_hex(want_hex)
         py_hex = hexs(py)
-        c_hex = norm_hex(h.run("enc", *cargs))
-        produced.update({py_hex, c_hex})
-        py_ok, c_ok = py_hex == want_hex, c_hex == want_hex
+        # cargs None: 앱 → 지팡이 방향이라 펌웨어에 인코더가 없다(디코더만 대조)
+        c_hex = norm_hex(h.run("enc", *cargs)) if cargs is not None else None
+        produced.update({py_hex} | ({c_hex} if c_hex else set()))
+        py_ok = py_hex == want_hex
+        c_ok = (c_hex == want_hex) if cargs is not None else "-"
         if not py_ok:
             fails.append(f"{name}: Python 인코더\n    얻음 {py_hex}\n    기대 {want_hex}")
-        if not c_ok:
+        if c_ok is False:
             fails.append(f"{name}: C 인코더\n    얻음 {c_hex}\n    기대 {want_hex}")
         dec_ok = "-"
         if dkind:
             wb = bytes.fromhex(want_hex)
-            py_d = {"nav_input": py_dec_nav_input, "f3_result": py_dec_f3, "frame": py_dec_frame}[dkind](wb)
+            py_d = {"nav_input": py_dec_nav_input, "f3_result": py_dec_f3, "frame": py_dec_frame,
+                    "ref_sync": py_dec_ref_sync}[dkind](wb)
             c_d = h.run("dec", dkind, want_hex.replace(" ", ""))
             dec_ok = py_d == c_d and (expect_dec is None or py_d == expect_dec) and "REJECT" not in py_d
             if not dec_ok:
@@ -476,9 +531,25 @@ def main(argv=None):
             fails.append(f"ble.config_write_checks[{i}] {cs['hex']}: Python {py_d}, C {c_d}, 기대 {cs['expect']}")
         rows.append((f"ble.config_write_checks[{i}]", py_d == cs["expect"], c_d == cs["expect"], "-"))
 
+    # Reference 쓰기 길이 검사: Python check_ref_write ↔ C ble_ref_write_check ↔ 기대
+    ref_ch = {"reg_arm": ble.CH_REG_ARM, "ref_sync": ble.CH_REF_SYNC, "ref_select": ble.CH_REF_SELECT}
+    for i, cs in enumerate(g["ble"]["ref_write_checks"]["cases"]):
+        ch = ref_ch[cs["char"]]
+        wb = bytes.fromhex(cs["hex"])
+        rc = ble.check_ref_write(ch, wb)
+        py_d = "OK" if rc == ble.CFG_OK else f"REJECT {rc}"
+        c_d = h.run("dec", f"refw_{ch:04x}", norm_hex(cs["hex"]).replace(" ", ""))
+        ok = py_d == c_d == cs["expect"]
+        if not ok:
+            fails.append(f"ble.ref_write_checks[{i}] {cs['char']} {cs['hex']}: Python {py_d}, C {c_d}, 기대 {cs['expect']}")
+        rows.append((f"ble.ref_write_checks[{i}]", py_d == cs["expect"], c_d == cs["expect"], "-"))
+
     gatt_bad = check_gatt_uuids()   # §9.3 UUID: GATT 표 ↔ 합의 기준
     fails.extend(gatt_bad)
     rows.append(("gatt_uuids(cane.gatt ↔ contract.h)", not gatt_bad, "-", "-"))
+    sec_bad = check_gatt_security()   # §9.3 쓰기 특성 암호화가 BTstack에서 실제로 걸리는지
+    fails.extend(sec_bad)
+    rows.append(("gatt_write_encrypted(cane.gatt)", not sec_bad, "-", "-"))
 
     print(f"{'벡터':40} {'Python':7} {'C':7} 디코드")
     for name, a, b, d in rows:

@@ -133,6 +133,7 @@ void dist_tof_poll(uint64_t now_us) {
         uint8_t st = vl53l8cx_check_data_ready(&s_dev, &ready);
         if (st) {
             s_st.read_errors++;
+            s_st.go2_status = st;
         } else if (ready) {
             s_st.int_frames++;
             read_frame(t);
@@ -144,7 +145,12 @@ void dist_tof_poll(uint64_t now_us) {
     if (now_us - s_last_frame_us > s_noframe_us) {
         s_st.noframe_events++;
         uint8_t ready = 0;
-        if (!vl53l8cx_check_data_ready(&s_dev, &ready) && ready) {
+        uint8_t st = vl53l8cx_check_data_ready(&s_dev, &ready);
+        if (st) {   /* 센서가 멈춘 원인 진단(2026-11-29 재생 빌드: INT도 데이터 준비도 끝까지 오지 않았다) */
+            s_st.read_errors++;
+            s_st.go2_status = st;
+        }
+        if (!st && ready) {
             s_st.poll_frames++;
             read_frame(time_us_64());
         } else {

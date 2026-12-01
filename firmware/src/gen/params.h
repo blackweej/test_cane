@@ -2,8 +2,8 @@
 #ifndef CANE_GEN_PARAMS_H
 #define CANE_GEN_PARAMS_H
 
-#define P_REGISTRY_VERSION 21
-#define P_REGISTRY_SHA256 "531d94b21dc3c3d24a45eccbc5187fab2bf9984370260d2d56f6fbbb1fd6426d"
+#define P_REGISTRY_VERSION 22
+#define P_REGISTRY_SHA256 "b91eca0c53ac4bc59c53c752d9cde62278ddba58c45d2fc14097328260f0c312"
 /* 표준 중력: mg 단위의 정의(meta.codegen.si_extra) */
 #define G_STD 9.80665f
 
@@ -594,6 +594,8 @@
 /* F2.REG_SD_WARN [mm] assumed */
 #define P_F2_REG_SD_WARN 8
 #define P_F2_REG_SD_WARN_SI 0.008f
+/* F2.REF_DOC_MAX [bytes] assumed */
+#define P_F2_REF_DOC_MAX 4064
 /* F2.STEPS_MAX [steps] assumed */
 #define P_F2_STEPS_MAX 8
 /* F2.MEAS_ARM_T [s] confirmed */

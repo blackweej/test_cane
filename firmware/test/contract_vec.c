@@ -107,6 +107,20 @@ static int do_enc(int argc, char **a) {
         f3_result_t r = {(uint8_t)ai(a[1]), (uint8_t)ai(a[2]), (int8_t)ai(a[3]), (uint8_t)ai(a[4]), (int8_t)ai(a[5]),
                          (uint8_t)ai(a[6]), (uint8_t)ai(a[7])};
         n = f3_result_encode(buf, &r);
+    } else if (!strcmp(k, "reg_candidate")) {   /* reg_candidate <중앙값> <sd> <경고> <n> <단차...> */
+        need(argc, 5);
+        reg_candidate_t c;
+        memset(&c, 0, sizeof c);
+        c.median_0p1mm = (uint16_t)ai(a[1]);
+        c.sd_0p1mm = (uint16_t)ai(a[2]);
+        c.warn = (uint8_t)ai(a[3]);
+        c.n = (uint8_t)ai(a[4]);
+        need(argc, 5 + c.n);
+        for (uint8_t i = 0; i < c.n && i < REG_CAND_N_MAX; i++) c.risers_0p1mm[i] = (uint16_t)ai(a[5 + i]);
+        n = reg_candidate_encode(buf, sizeof buf, &c);
+    } else if (!strcmp(k, "sync_ack")) {
+        need(argc, 3);
+        n = sync_ack_encode(buf, (uint16_t)ai(a[1]), (uint8_t)ai(a[2]));
     } else if (!strcmp(k, "ping") || !strcmp(k, "ack")) {
         need(argc, 2);
         n = uart_frame_encode(buf, sizeof buf, !strcmp(k, "ping") ? UT_PING : UT_ACK, (uint8_t)ai(a[1]), NULL, 0);
@@ -241,6 +255,15 @@ static int do_dec(const char *k, const char *hex) {
         if (rc) { printf("REJECT %d\n", rc); return 0; }
         printf("req_id=%u status=%u dir=%d unif=%u level=%d n=%u calib=%u\n", r.req_id, r.status, r.direction,
                r.uniformity, r.level, r.n, r.calib_id);
+    } else if (!strcmp(k, "ref_sync")) {
+        ref_sync_chunk_t c;
+        int rc = ref_sync_decode(b, n, &c);
+        if (rc) { printf("REJECT %d\n", rc); return 0; }
+        printf("ver=%u off=%u total=%u len=%lu\n", c.version, c.offset, c.total, (unsigned long)c.len);
+    } else if (!strncmp(k, "refw_", 5)) {   /* Reference 쓰기 길이 검사(ble_ref_write_check): refw_<특성 16진> */
+        int rc = ble_ref_write_check((uint16_t)strtoul(k + 5, NULL, 16), b, n);
+        if (rc) { printf("REJECT %d\n", rc); return 0; }
+        printf("OK\n");
     } else if (!strcmp(k, "config")) {   /* 쓰기 검사(ble_config_check) */
         int rc = ble_config_check(b, n);
         if (rc) { printf("REJECT %d\n", rc); return 0; }

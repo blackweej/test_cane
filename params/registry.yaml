@@ -44,6 +44,8 @@
 #                STILL.TH prov 22.6 → 10.5(2026-11-24, 사용자 결정. 22.6은 멈추는 순간의 움직임이 바이어스에 많이 섞인다, results/still_th/th_sweep.md).
 #           20 = 가속도 보정을 앞당김(2026-11-24, 사용자 지시, 세션 4에서). 새 키 CAL.ACC_O·CAL.ACC_K(임시, 이 장치의 6면 정지 기록). STILL.TH prov 10.5 → 3.0.
 #           21 = TOF.INT_T prov 20 → 14 ms(2026-11-25, 사용자 지시, 시험값): 8×8 ToF가 15 Hz로 돌게(UM3109 §4.6 적분 네 번). 값이 바뀐 다른 키 없음.
+#           22 = 세션 3 Reference 서비스(2026-11-26). 새 키 F2.REF_DOC_MAX 4064 B(명세 §9.3 sync_ack 4 "> 4 KB − 헤더"의 4 KB에서
+#              세션 4 저장 레코드 머리 자리 32 B를 뺀 값, 머리가 정해지면 고친다). 값이 바뀐 다른 키 없음.
 # 코드는 이 파일에서 생성한 상수만 쓴다(직접 숫자 금지). 생성 규칙은 아래 meta.codegen.
 #
 # 갱신 절차 (설계 문서 §11.1):
@@ -53,7 +55,7 @@
 #   4. tools/gen_params.py를 돌려 생성 파일을 갱신하고 함께 커밋한다(생성 파일 손편집 금지).
 
 meta:
-  registry_version: 21
+  registry_version: 22
   source_doc: "스마트 지팡이 — 최종 설계 문서 v3 §11 (10-31), 나머지는 v2 §11, rev 24 §11"
   companion_file: "params/f2_nosing_params.yaml (Pi 측정 전용, 별도 버전. RESULT v3에 그 버전이 실린다)"
   status_codes:
@@ -1148,6 +1150,15 @@ keys:
     new: true
     origin: "로직 §7.1"
     note: "앱 APP.REF_QUALITY는 5 mm에서 재측정 권유. 두 문턱이 다르다(층이 달라 모순은 아니지만 합의 필요)"
+  F2.REF_DOC_MAX:
+    v: 4064
+    unit: bytes
+    status: assumed
+    new: true
+    origin: "명세 §9.3 sync_ack 상태 4 '크기 초과(> 4 KB − 헤더)'. 4096 B에서 세션 4 저장 레코드(§7.1) 머리 자리 32 B를 뺐다 [제안]"
+    how: "세션 4 flash_q 저장 레코드 머리가 정해지면 4096 − 머리로 고친다"
+    note: "ref_sync 문서(기준 계단 JSON schema 2) 전체 길이 상한. 넘으면 sync_ack 4. f5_refdoc 조립 버퍼 크기"
+    affects: ["f5_refdoc 버퍼(코어1 RAM)", "앱 기준 계단 수"]
   F2.STEPS_MAX:
     v: 8
     unit: steps

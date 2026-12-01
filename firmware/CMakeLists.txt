@@ -36,9 +36,10 @@ add_library(cane_algo STATIC algo/mathx.c algo/quat.c algo/clockfit.c algo/us_de
                       algo/classify.c algo/ground_est.c algo/f1_alarm.c algo/still.c algo/stopinit.c algo/sweep.c
                       algo/tof_cols.c algo/f2_detect.c algo/arb_rules.c algo/mode_rules.c algo/theta_ctr.c
                       algo/dist_pipe.c algo/act_span.c algo/f3_nav.c algo/ptr_map.c
-                      algo/f5_compare.c algo/pi_pwr.c algo/f3_meas.c)
+                      algo/f5_compare.c algo/pi_pwr.c algo/f3_meas.c algo/f5_refdoc.c)
 target_include_directories(cane_algo PUBLIC src/gen)
 target_include_directories(cane_algo PUBLIC algo)
+target_include_directories(cane_algo PRIVATE third_party/jsmn)   # f5_refdoc.c만(헤더 하나, 고치지 않음)
 add_dependencies(cane_algo precheck)
 
 # ── proto: 앱·Pi와의 바이트 배치(§9, §10). 호스트에서도 빌드 ──
@@ -55,7 +56,7 @@ target_include_directories(cane_proto_off PUBLIC src/proto src/gen)
 target_compile_definitions(cane_proto_off PUBLIC
   CANE_CONTRACT_NAV_OFF_ROUTE=0 CANE_CONTRACT_NAV_STATUS_SEQ_ECHO=0 CANE_CONTRACT_F1_CHANNEL_BITS=0
   CANE_CONTRACT_F2_FAIL_CODES=0 CANE_CONTRACT_FAULT_USU_VIB=0 CANE_CONTRACT_HINT=0
-  CANE_CONTRACT_CODEBOOK_VERSION=0 CANE_CONTRACT_METRICS_EXT=0)
+  CANE_CONTRACT_CODEBOOK_VERSION=0 CANE_CONTRACT_METRICS_EXT=0 CANE_CONTRACT_SYNC_ACK_PENDING=0)
 target_link_libraries(cane_proto_off PUBLIC m)
 add_dependencies(cane_proto_off precheck)
 
@@ -128,6 +129,9 @@ add_test(NAME ptr_map_act_span COMMAND test_ptr_map)
 add_executable(test_f3_meas test/test_f3_meas.c)
 target_link_libraries(test_f3_meas cane_algo m)
 add_test(NAME f3_meas_pi_pwr_unif COMMAND test_f3_meas)
+add_executable(test_f5_ref test/test_f5_ref.c)
+target_link_libraries(test_f5_ref cane_algo cane_proto m)
+add_test(NAME f5_refdoc_registration COMMAND test_f5_ref)
 add_executable(test_mode_rules test/test_mode_rules.c)
 target_link_libraries(test_mode_rules cane_algo m)
 add_test(NAME mode_rules COMMAND test_mode_rules)
@@ -137,12 +141,12 @@ add_test(NAME ground_est_c_and_python
   COMMAND ${PY} tools/check_algo_ref.py --harness $<TARGET_FILE:ge_vec>
   WORKING_DIRECTORY ${CANE_ROOT})
 
-# ── host/replay: 코어1 접착층(f4_pipe·f2_pipe·f1_nav·mode_mgr·fault_mgr·out_arb·haptic·uart_link·pi_power·f3_coord)을 소스 그대로 호스트에서(명세 §12.2) ──
+# ── host/replay: 코어1 접착층(f4_pipe·f2_pipe·f1_nav·mode_mgr·fault_mgr·out_arb·haptic·uart_link·pi_power·f3_coord·f5_ref)을 소스 그대로 호스트에서(명세 §12.2) ──
 # 하드웨어에 닿는 함수만 host/replay/stubs.c가 바꾼다. fw_time.h는 CANE_HOST_REPLAY에서 레지스터 대신 호스트 판을 쓴다.
 set(REPLAY_DIR ${CANE_ROOT}/host/replay)
 add_library(cane_c1host STATIC
   src/core1/f4_pipe.c src/core1/f2_pipe.c src/core1/f1_nav.c src/core1/mode_mgr.c src/core1/fault_mgr.c src/core1/out_arb.c
-  src/core1/uart_link.c src/core1/pi_power.c src/core1/f3_coord.c
+  src/core1/uart_link.c src/core1/pi_power.c src/core1/f3_coord.c src/core1/f5_ref.c
   src/haptic/haptic_patterns.c src/haptic/haptic_table.c src/shared/core_shared.c
   ${REPLAY_DIR}/stubs.c ${REPLAY_DIR}/replay.c)
 target_include_directories(cane_c1host PUBLIC ${REPLAY_DIR} src/core1 src/shared src/haptic src/drv src/log)

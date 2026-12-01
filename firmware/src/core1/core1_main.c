@@ -37,6 +37,7 @@
 #include "pwr_sw.h"
 #include "rec.h"
 #include "f3_coord.h"
+#include "f5_ref.h"
 #include "pi_hw.h"
 #include "pi_power.h"
 #include "uart_link.h"
@@ -104,17 +105,20 @@ void core1_main(void) {
     button_init();
     pi_hw_init();
     uart_link_init();
+#if CANE_LOG_WAIT_HOST && CANE_LOG_USB
+    /* 재생 검증 빌드(시험 3 층 4): 기록 포트가 열린 뒤에야 판정을 시작해 로그가 초기화부터 담기게 한다(host/compare.py).
+     * 센서 초기화보다 먼저 기다린다. 2026-11-29 실기: ToF를 측정 시작한 뒤 156 s 기다리는 동안 프레임을 읽지 않았더니
+     * 그 뒤 INT·데이터 준비가 다시 오지 않았다(tof_int 0, FAULT 0x03). 원인은 확인하지 못했다(추정: 읽지 않은 프레임). */
+    tusb_init();
+    while (!rec_host_connected()) rec_pump();
+#endif
     int tof_ok = dist_tof_init();
     dist_tof_stats_t ts;
     dist_tof_get_stats(&ts);
     int us_ok = us_seq_init();
     int ble_ok = ble_svc_init(time_us_64());
-#if CANE_LOG_USB
+#if CANE_LOG_USB && !CANE_LOG_WAIT_HOST
     tusb_init();
-#endif
-#if CANE_LOG_WAIT_HOST && CANE_LOG_USB
-    /* 재생 검증 빌드(시험 3 층 4): 기록 포트가 열린 뒤에야 판정을 시작해 로그가 초기화부터 담기게 한다(host/compare.py) */
-    while (!rec_host_connected()) rec_pump();
 #endif
     now = time_us_64();
     cfg_emit(now);
@@ -126,6 +130,7 @@ void core1_main(void) {
     f1_nav_init(now);
     fault_mgr_init(now);   /* 필수 키 null이면 FAULT(PARAM_MISSING) + HP_FAULT (규칙 3) */
     f3_coord_init();
+    f5_ref_init();         /* 기준 문서는 RAM(저장은 세션 4): 부팅마다 비어 있고 앱이 연결 때 다시 보낸다 */
     pi_power_init(now);    /* Pi 전원 꺼짐에서 시작(EN 낮음은 pwr_sw_init) */
     int ptr_ok = out_arb_ptr_init(now);   /* 엔코더 이상이면 FAULT 0x0B(out_arb) */
     if (us_ok) us_ok = us_seq_start();

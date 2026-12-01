@@ -267,3 +267,21 @@ def test_pi_literals(tmp_path):
     vals = sorted(e.split("숫자 리터럴 ")[1].split(" ")[0] for e in errs if "숫자 리터럴" in e)
     assert n == 1
     assert vals == ["0.5", "2", "3"]          # 3σ의 3, // 2, 0.5는 위반. ** 2, / 2, −1, 0, 1은 허용
+
+
+# ── §9.3 쓰기 특성 암호화(BTstack 키 길이 플래그) ──
+
+def test_gatt_write_without_key_size_fails():
+    import check_contract
+    bad = check_contract.check_gatt_security(
+        "CHARACTERISTIC, 05930101-ce51-418b-ab31-b87f0401c57d, WRITE_WITHOUT_RESPONSE | DYNAMIC | WRITE_ENCRYPTED,\n"
+        "CHARACTERISTIC, 05930401-ce51-418b-ab31-b87f0401c57d, WRITE | READ | DYNAMIC,\n"
+        "CHARACTERISTIC, 05930102-ce51-418b-ab31-b87f0401c57d, NOTIFY | DYNAMIC,\n")
+    assert len(bad) == 2
+    assert "ENCRYPTION_KEY_SIZE_16" in bad[0] and "05930101" in bad[0]
+    assert "WRITE_ENCRYPTED·ENCRYPTION_KEY_SIZE_16" in bad[1]
+
+
+def test_gatt_write_security_real_tree_passes():
+    import check_contract
+    assert check_contract.check_gatt_security() == []

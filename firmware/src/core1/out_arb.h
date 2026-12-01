@@ -19,6 +19,11 @@
 typedef struct {
     uint32_t ptr_req, ptr_exec, ptr_refused, ptr_deferred, ptr_resend, ptr_stall, ptr_enc_fault;
     uint64_t ptr_on_us;    /* 서보 구간(ACT_SPAN 열림 ~ ACT_END)의 누적 길이: 실제 듀티(metrics 0x07) */
+    /* 엔코더 진단(ptr_drv_stats_t에서 옮김, S1INIT·S1STAT f): 판독 성공, 실패 사유 PTR_WHY_*, STATUS, 판독 실패 수,
+     * 부팅 버스 풀기 펄스 수, 부팅 판독 시도 수, 지금 상태(PTR 레코드 상태), 지금 엔코더각 [°] */
+    uint32_t enc_err;
+    uint8_t enc_ok, enc_why, enc_status, enc_bus_clear, enc_boot_tries, ptr_state;
+    float enc_deg;
 } out_arb_ptr_stats_t;
 
 void out_arb_init(void);

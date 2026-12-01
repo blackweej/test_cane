@@ -75,6 +75,16 @@ int out_arb_ptr_active(uint64_t t) { return ptr_drv_active_at(t); }
 void out_arb_ptr_stats(out_arb_ptr_stats_t *out) {
     *out = s_pst;
     out->ptr_deferred = s_ptr.n_deferred;
+    ptr_drv_stats_t d;
+    ptr_drv_get_stats(&d);
+    out->enc_err = d.enc_err;
+    out->enc_ok = d.enc_ok;
+    out->enc_why = d.why;
+    out->enc_status = d.status;
+    out->enc_bus_clear = d.bus_clear;
+    out->enc_boot_tries = d.boot_tries;
+    out->ptr_state = (uint8_t)ptr_drv_state();
+    out->enc_deg = ptr_drv_angle() / RAD_PER_DEG;
 }
 
 /* 재표시 직전 유효성(§6.7 표 "선점되면" 열) */
@@ -202,6 +212,7 @@ static void ptr_step(uint64_t now) {
     if (ev.stalled) s_pst.ptr_stall++;
     if (ev.enc_fault) s_pst.ptr_enc_fault++;
     if (ev.stalled || ev.enc_fault) fault_raise(FAULT_POINTER, now);   /* 그 세션 동안 요청을 받지 않는다 */
+    if (ev.enc_recover) fault_clear(FAULT_POINTER, now);   /* 영점 없음에서만(ptr_drv): 구동하지 않으니 고정하지 않는다 */
     if (ev.resend && s_plast_have) {   /* 밀림이 가라앉았다: 같은 목표로 다시(보류 중이면 보관) */
         s_pst.ptr_resend++;
         if (arb_ptr_request(&s_ptr, s_plast_deg, s_plast_neutral, defer)) ptr_exec(s_plast_deg, s_plast_neutral, now);

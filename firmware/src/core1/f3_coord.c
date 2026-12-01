@@ -12,6 +12,7 @@
 #include "f3_meas.h"
 #include "f4_pipe.h"
 #include "f5_compare.h"
+#include "f5_ref.h"
 #include "log_frame.h"
 #include "mathx.h"
 #include "mode_mgr.h"
@@ -155,7 +156,14 @@ static void result_ok(uint64_t now) {
     }
     f5_unif_t u;
     f5_uniformity(st, n, &u);
-    int8_t lv = f5_compare(&u, 0);   /* 활성 기준 없음(f5_ref는 세션 3 뒷부분) */
+    /* §6.5 7: 등록 플래그면 등록 후보, 아니면 기준 비교. 균일성 판정·f3_result·결과 부호는 어느 쪽이든 낸다 [해석, §13 #59] */
+    int8_t lv = F5_LEVEL_NONE;
+    if (f5_ref_reg_armed(now)) {
+        if (!f5_ref_register(st, n, &u, now)) f2_status(now, F2ST_FAIL_FEW_STEPS);   /* 0x86 단 수 부족, 플래그 유지 */
+    } else {
+        f5_ref_t ref;
+        if (f5_ref_active(&ref)) lv = f5_compare(&u, &ref);
+    }
     s_unif = u.state;
     s_lv = lv;
     notify_f3(RESULT_STATUS_OK, s_result.direction, u.state, lv, u.n);

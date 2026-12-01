@@ -1,7 +1,16 @@
 /* ptr_drv (명세 §6.4). 설명은 ptr_drv.h. 코어1.
  * pico-sdk 2.3.1 출처: hardware/pwm.h — pwm_gpio_to_slice_num(126행), pwm_gpio_to_channel(138행), pwm_config_set_clkdiv_int(210행),
  *   pwm_config_set_wrap(253행), pwm_init(268행: 비교값을 0으로 되돌린다), pwm_set_chan_level(332행: 다음 주기부터 적용).
- *   hardware/i2c.h — i2c_init(114행), i2c_write_timeout_us(312행), i2c_read_timeout_us(331행: 읽은 바이트 수 또는 음수 오류).
+ *   hardware/i2c.h — i2c_init(114행), i2c_write_timeout_us(312행), i2c_read_timeout_us(331행: 읽은 바이트 수 또는 음수 오류.
+ *   주소 무응답이면 PICO_ERROR_GENERIC, 시간 초과면 PICO_ERROR_TIMEOUT — i2c.h 310·329행, i2c.c 222–228행, pico/error.h 25–26행).
+ *   hardware/timer.h — busy_wait_us_32(259행).
+ * 부팅 판독은 런타임과 같은 규칙(§13 #53 ⑦: PTR.STALL.window 동안 이어진 판독 실패, 또는 자석 없음)으로 본다. 한 번의 실패로
+ *   세션 동안 고장이 되지 않게 window 안에서 틱 간격으로 다시 읽는다(2026-11-29 재생 기록: 부팅 판독 실패 → PTR 상태 5. 그때 엔코더가 꽂혀 있었는지는 기록에 없다).
+ * 영점이 없는 동안(PTR 상태 6, 구동하지 않음)은 엔코더 고장을 세션 동안 고정하지 않는다(2026-12-01 사용자 결정, §13 #53 ⑦):
+ *   잃으면 상태 5 + FAULT 0x0B, PTR.STALL.window마다 다시 읽어 읽히면 상태 6으로 돌아가고 고장을 푼다. 영점 측정(T2-0.2)이
+ *   자석을 한 번 건드린 것으로 버려지지 않게. 영점이 있으면(구동하는 펌웨어) 지금처럼 세션 동안 고장이다.
+ * 버스 풀기: I²C 거래 중에 Pico가 리셋되면 엔코더가 SDA를 낮게 붙잡은 채 남을 수 있다. NXP UM10204 "Bus clear":
+ *   SDA가 낮으면 SCL을 9번 펄스해 장치가 SDA를 놓게 한 뒤 STOP을 만든다. 펄스 속도는 Standard-mode 100 kHz(UM10204).
  * 판독 시간 상한은 PTR.ENC_POLL(한 판독 간격 안에 끝나지 않으면 실패로 본다).
  * VERIFY: GP8 → AO3401 + AO3400 극성(높음 = 서보 전원 켬)과 부팅 중 게이트 풀다운(§6.4), MG996R이 펄스가 끊기면 힘을
  *   놓는지(§6.4), 엔코더 모듈의 I²C 풀업(내부 풀업만으로는 PTR.ENC_I2C_HZ 400 kHz가 어렵다), clk_sys가 1 MHz의
@@ -16,6 +25,7 @@
 #include "hardware/gpio.h"
 #include "hardware/i2c.h"
 #include "hardware/pwm.h"
+#include "hardware/timer.h"
 #include "log_frame.h"
 #include "mathx.h"
 #include "params.h"
@@ -32,6 +42,8 @@ _Static_assert(AS5600_RAW_MASK == (1u << P_PTR_ENC_BITS) - 1u, "PTR.ENC_BITS와 
 /* 단위 정의 */
 #define US_PER_S 1000000u
 #define DEG_PER_RAD (180.0f / MX_PI)
+#define I2C_CLEAR_PULSES 9u      /* UM10204 Bus clear: 8비트 + ACK */
+#define I2C_SM_HZ 100000u        /* UM10204 Standard-mode 최대 SCL */
 
 #ifdef P_PTR_ENC_ZERO_MISSING
 #define ZERO_OK 0
@@ -45,6 +57,7 @@ static pm_t s_pm;
 static as_tab_t s_spans;
 static uint s_slice, s_chan;
 static uint8_t s_power, s_pulse_on, s_have_enc;
+static uint8_t s_lost;              /* 영점 없음에서 엔코더를 잃었다(고정하지 않는 고장) */
 static uint16_t s_pulse_us;
 static float s_enc;                 /* θ_enc [rad] (영점 없으면 원값각 0–2π) */
 static uint64_t s_t_read, s_t_ok;   /* 마지막 판독 시도, 마지막 성공 */
@@ -56,8 +69,43 @@ static ptr_drv_stats_t s_st;
 static float absf(float x) { return x < 0.0f ? -x : x; }
 
 static int enc_read(uint8_t reg, uint8_t *buf, size_t n) {
-    if (i2c_write_timeout_us(ENC_I2C, P_PTR_ENC_I2C_ADDR, &reg, 1, true, (uint)P_PTR_ENC_POLL_US) != 1) return 0;
-    return i2c_read_timeout_us(ENC_I2C, P_PTR_ENC_I2C_ADDR, buf, n, false, (uint)P_PTR_ENC_POLL_US) == (int)n;
+    int rc = i2c_write_timeout_us(ENC_I2C, P_PTR_ENC_I2C_ADDR, &reg, 1, true, (uint)P_PTR_ENC_POLL_US);
+    if (rc != 1) {
+        s_st.why = rc == PICO_ERROR_TIMEOUT ? PTR_WHY_TIMEOUT : PTR_WHY_NAK;
+        return 0;
+    }
+    if (i2c_read_timeout_us(ENC_I2C, P_PTR_ENC_I2C_ADDR, buf, n, false, (uint)P_PTR_ENC_POLL_US) != (int)n) {
+        s_st.why = PTR_WHY_READ;
+        return 0;
+    }
+    return 1;
+}
+
+/* UM10204 Bus clear. I²C 기능을 붙이기 전, 두 핀이 GPIO(입력 + 풀업)일 때. 낮추기 = 출력 0, 놓기 = 입력(열린 드레인 흉내) */
+static uint8_t i2c_bus_clear(uint sda, uint scl) {
+    const uint32_t half_us = US_PER_S / (2u * I2C_SM_HZ);
+    gpio_init(sda);
+    gpio_init(scl);
+    gpio_pull_up(sda);
+    gpio_pull_up(scl);
+    gpio_put(sda, 0);
+    gpio_put(scl, 0);
+    busy_wait_us_32(half_us);
+    uint8_t n = 0;
+    while (!gpio_get(sda) && n < I2C_CLEAR_PULSES) {
+        gpio_set_dir(scl, GPIO_OUT);   /* SCL 낮음 */
+        busy_wait_us_32(half_us);
+        gpio_set_dir(scl, GPIO_IN);    /* SCL 놓음 */
+        busy_wait_us_32(half_us);
+        n++;
+    }
+    if (n) {   /* STOP: SCL 높은 동안 SDA 낮음 → 높음 */
+        gpio_set_dir(sda, GPIO_OUT);
+        busy_wait_us_32(half_us);
+        gpio_set_dir(sda, GPIO_IN);
+        busy_wait_us_32(half_us);
+    }
+    return n;
 }
 
 static int enc_raw(uint16_t *raw) {
@@ -65,6 +113,17 @@ static int enc_raw(uint16_t *raw) {
     if (!enc_read(AS5600_REG_RAW_ANGLE_H, b, sizeof b)) return 0;
     *raw = (uint16_t)((((uint16_t)b[0] << 8) | b[1]) & AS5600_RAW_MASK);
     return 1;
+}
+
+/* STATUS(자석 감지) + 원값각. 쉬는 동안과 부팅 때 */
+static int enc_read_full(uint8_t *st, uint16_t *raw) {
+    if (!enc_read(AS5600_REG_STATUS, st, 1)) return 0;
+    s_st.status = *st;
+    if (!(*st & AS5600_ST_MD)) {
+        s_st.why = PTR_WHY_NO_MAGNET;
+        return 0;
+    }
+    return enc_raw(raw);
 }
 
 static float enc_angle(uint16_t raw) { return ZERO_OK ? pm_enc_angle(raw, ENC_ZERO_RAD) : pm_raw_angle(raw); }
@@ -80,7 +139,7 @@ static void hw_out(uint8_t power, uint8_t pulse_on, uint16_t pulse_us) {
 }
 
 int ptr_drv_state(void) {
-    if (!ZERO_OK && s_pm.state != PM_FAULT) return PTR_ST_NO_ZERO;
+    if (!ZERO_OK && s_pm.state != PM_FAULT) return s_lost ? PM_FAULT : PTR_ST_NO_ZERO;
     return s_pm.state;
 }
 
@@ -116,6 +175,7 @@ int ptr_drv_init(uint64_t now) {
     pwm_config_set_wrap(&c, (uint16_t)(US_PER_S / (uint32_t)P_PTR_PULSE_FREQ - 1u));   /* 주기 1/PTR.PULSE.freq */
     pwm_init(s_slice, &c, true);
     hw_out(0, 0, 0);
+    uint8_t cleared = i2c_bus_clear(P_PTR_PINS_ENC_SDA_GPIO, P_PTR_PINS_ENC_SCL_GPIO);
     i2c_init(ENC_I2C, (uint)P_PTR_ENC_I2C_HZ);
     gpio_set_function(P_PTR_PINS_ENC_SDA_GPIO, GPIO_FUNC_I2C);
     gpio_set_function(P_PTR_PINS_ENC_SCL_GPIO, GPIO_FUNC_I2C);
@@ -125,17 +185,28 @@ int ptr_drv_init(uint64_t now) {
     pm_init(&s_pm, &m);
     as_init(&s_spans);
     memset(&s_st, 0, sizeof s_st);
+    s_st.bus_clear = cleared;
     uint8_t st = 0;
     uint16_t raw = 0;
-    int ok = enc_read(AS5600_REG_STATUS, &st, 1) && (st & AS5600_ST_MD) && enc_raw(&raw);
-    s_st.status = st;
+    uint64_t t0 = time_us_64();
+    int ok = 0;
+    for (;;) {   /* §13 #53 ⑦과 같은 창: PTR.STALL.window 동안 이어진 실패만 고장 */
+        s_st.boot_tries++;
+        ok = enc_read_full(&st, &raw);
+        if (ok || time_us_64() - t0 >= (uint64_t)P_PTR_STALL_WINDOW_US) break;
+        s_st.enc_err++;
+        busy_wait_us_32((uint32_t)P_SYS_TICK_US);   /* 쉬는 동안의 판독 간격(ptr_drv_poll)과 같다 */
+    }
+    s_st.enc_ok = (uint8_t)ok;
+    if (ok) s_st.why = PTR_WHY_NONE;
     s_t_read = now;
     if (ok) {
         s_enc = enc_angle(raw);
         s_have_enc = 1;
         s_t_ok = now;
     } else {   /* 엔코더 없음·자석 없음: 구동하지 않는다(§6.4 부팅 "자석 감지 상태가 나쁘면 FAULT(PTR)") */
-        pm_fault(&s_pm);
+        if (ZERO_OK) pm_fault(&s_pm);
+        else s_lost = 1;   /* 영점 없음: 고정하지 않고 다시 읽는다 */
         s_st.enc_fault++;
     }
     log_ptr(now);
@@ -179,15 +250,25 @@ void ptr_drv_poll(uint64_t now, ptr_ev_t *ev) {
     memset(ev, 0, sizeof *ev);
     if (s_pm.state == PM_FAULT) return;   /* 세션 동안 고장: 읽지도 구동하지도 않는다 */
     int active = pm_active(&s_pm);
-    if (now - s_t_read < (active ? (uint64_t)P_PTR_ENC_POLL_US : (uint64_t)P_SYS_TICK_US)) return;
+    /* 잃은 동안은 window마다 한 번(버스가 붙잡혀 판독마다 PTR.ENC_POLL을 다 쓰는 경우에도 루프를 덜 막게) */
+    uint64_t gap = active ? (uint64_t)P_PTR_ENC_POLL_US : s_lost ? (uint64_t)P_PTR_STALL_WINDOW_US : (uint64_t)P_SYS_TICK_US;
+    if (now - s_t_read < gap) return;
     s_t_read = now;
     uint8_t st = s_st.status;
     uint16_t raw = 0;
-    int ok = (active || enc_read(AS5600_REG_STATUS, &st, 1)) && enc_raw(&raw);   /* 쉬는 동안만 STATUS도 */
-    if (!active) s_st.status = st;
-    if (ok && !(st & AS5600_ST_MD)) ok = 0;   /* 자석 없음 */
+    int ok = active ? enc_raw(&raw) : enc_read_full(&st, &raw);   /* 쉬는 동안만 STATUS(자석 감지)도 */
+    s_st.enc_ok = (uint8_t)ok;
     if (!ok) {
         s_st.enc_err++;
+        if (!ZERO_OK) {   /* 영점 없음: 구동이 없으니 고정하지 않는다 */
+            if (!s_lost && now - s_t_ok >= (uint64_t)P_PTR_STALL_WINDOW_US) {
+                s_lost = 1;
+                ev->enc_fault = 1;
+                s_st.enc_fault++;
+                log_ptr(now);
+            }
+            return;
+        }
         if (now - s_t_ok >= (uint64_t)P_PTR_STALL_WINDOW_US) {   /* PTR.STALL.window 동안 이어지면 고장 */
             ev->was_active = (uint8_t)pm_fault(&s_pm);
             hw_out(0, 0, 0);
@@ -200,6 +281,10 @@ void ptr_drv_poll(uint64_t now, ptr_ev_t *ev) {
     s_t_ok = now;
     s_enc = enc_angle(raw);
     s_have_enc = 1;
+    if (s_lost) {
+        s_lost = 0;
+        ev->enc_recover = 1;
+    }
     if (!ZERO_OK) {   /* 영점 없음: 원값각만 남긴다(규칙 3) */
         maybe_log(now);
         return;

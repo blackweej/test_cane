@@ -294,3 +294,58 @@ def encode_metrics(m: dict) -> bytes:
     if has("ptr_defer"):
         out += tlv_put(MET_PTR_DEFER, struct.pack("<H", m["ptr_defer"]))
     return out
+
+
+# ───────────── Reference 서비스 0300 (§9.3 [합의], §6.6) ─────────────
+
+REG_ARM_LEN = 1
+REF_SYNC_HEADER_LEN = 6
+REF_ID_MAX = 16
+SYNC_ACK_LEN = 3
+SYNC_ACK_APPLIED, SYNC_ACK_SAVED, SYNC_ACK_MISSING, SYNC_ACK_JSON, SYNC_ACK_TOO_BIG, SYNC_ACK_FLASH, SYNC_ACK_SAME = range(7)
+REG_WARN_SD, REG_WARN_FIRST_FROM_IMU, REG_WARN_SEVERE = 1 << 0, 1 << 1, 1 << 2
+CH_REG_ARM, CH_REF_SYNC, CH_REF_SELECT = 0x0301, 0x0303, 0x0304
+
+
+def encode_reg_candidate(median_0p1mm: int, sd_0p1mm: int, risers_0p1mm, warn: int) -> bytes:
+    """reg_candidate(펌웨어 reg_candidate_encode): 중앙값·표준편차 u16, n u8, 단차 u16 × n, 경고 비트 u8"""
+    risers = list(risers_0p1mm)
+    return (struct.pack("<HHB", median_0p1mm, sd_0p1mm, len(risers)) + b"".join(struct.pack("<H", h) for h in risers)
+            + bytes([warn]))
+
+
+def encode_sync_ack(version: int, status: int) -> bytes:
+    """sync_ack(CANE_CONTRACT_SYNC_ACK_PENDING 켬): 적용 버전 u16 · 상태 u8"""
+    return struct.pack("<HB", version & 0xFFFF, status)
+
+
+@dataclass(frozen=True)
+class RefSyncChunk:
+    version: int
+    offset: int
+    total: int
+    data: bytes
+
+
+def encode_ref_sync_chunk(version: int, offset: int, total: int, data: bytes) -> bytes:
+    """앱 쪽 인코더(시험·시뮬레이션용)"""
+    return struct.pack("<HHH", version, offset, total) + bytes(data)
+
+
+def decode_ref_sync_chunk(b: bytes) -> RefSyncChunk:
+    if len(b) < REF_SYNC_HEADER_LEN:
+        raise DecodeError(f"ref_sync 길이 {len(b)} < {REF_SYNC_HEADER_LEN}")
+    v, off, tot = struct.unpack("<HHH", b[:REF_SYNC_HEADER_LEN])
+    return RefSyncChunk(v, off, tot, bytes(b[REF_SYNC_HEADER_LEN:]))
+
+
+def check_ref_write(ch: int, b: bytes) -> int:
+    """Reference 쓰기 길이 검사(펌웨어 ble_ref_write_check): reg_arm 1 B, ref_sync ≥ 6 B, ref_select 1–16 B"""
+    n = len(b)
+    if ch == CH_REG_ARM:
+        return CFG_OK if n == REG_ARM_LEN else CFG_ERR_LEN
+    if ch == CH_REF_SYNC:
+        return CFG_OK if n >= REF_SYNC_HEADER_LEN else CFG_ERR_LEN
+    if ch == CH_REF_SELECT:
+        return CFG_OK if 1 <= n <= REF_ID_MAX else CFG_ERR_LEN
+    return CFG_OK

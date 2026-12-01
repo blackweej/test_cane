@@ -215,3 +215,50 @@ size_t ble_metrics_encode(uint8_t *out, size_t cap, const ble_metrics_t *m) {
 #endif
     return p;
 }
+
+/* ── Reference 서비스 (§9.3 [합의]) ── */
+
+size_t reg_candidate_encode(uint8_t *out, size_t cap, const reg_candidate_t *c) {
+    if (c->n > REG_CAND_N_MAX) return 0;
+    size_t len = (size_t)(2 + 2 + 1 + 2 * c->n + 1);
+    if (cap < len) return 0;
+    pb_put_u16(out + 0, c->median_0p1mm);
+    pb_put_u16(out + 2, c->sd_0p1mm);
+    out[4] = c->n;
+    for (uint8_t i = 0; i < c->n; i++) pb_put_u16(out + 5 + 2 * i, c->risers_0p1mm[i]);
+    out[len - 1] = c->warn;
+    return len;
+}
+
+size_t sync_ack_encode(uint8_t out[SYNC_ACK_LEN], uint16_t version, uint8_t status) {
+#if !CANE_CONTRACT_SYNC_ACK_PENDING
+    if (status == SYNC_ACK_APPLIED) return 0;   /* 합의 끔: 저장 뒤(상태 1)에만 알린다 */
+#endif
+    pb_put_u16(out, version);
+    out[2] = status;
+    return SYNC_ACK_LEN;
+}
+
+int ref_sync_decode(const uint8_t *in, size_t len, ref_sync_chunk_t *o) {
+    if (len < REF_SYNC_HEADER_LEN) return -1;
+    o->version = pb_get_u16(in + 0);
+    o->offset = pb_get_u16(in + 2);
+    o->total = pb_get_u16(in + 4);
+    o->data = in + REF_SYNC_HEADER_LEN;
+    o->len = len - REF_SYNC_HEADER_LEN;
+    return 0;
+}
+
+int ble_ref_write_check(uint16_t ch, const uint8_t *b, size_t n) {
+    (void)b;
+    switch (ch) {
+        case BLE_CH_REG_ARM:
+            return n == REG_ARM_LEN ? BLE_CFG_OK : BLE_CFG_ERR_LEN;
+        case BLE_CH_REF_SYNC:
+            return n >= REF_SYNC_HEADER_LEN ? BLE_CFG_OK : BLE_CFG_ERR_LEN;
+        case BLE_CH_REF_SELECT:
+            return n >= 1 && n <= REF_ID_MAX ? BLE_CFG_OK : BLE_CFG_ERR_LEN;
+        default:
+            return BLE_CFG_OK;
+    }
+}

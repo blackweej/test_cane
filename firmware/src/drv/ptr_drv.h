@@ -29,6 +29,7 @@ typedef struct {
     uint8_t stalled;    /* 걸림(펄스·전원은 이미 끊었다): ACT_END + FAULT 0x0B */
     uint8_t enc_fault;  /* 엔코더 이상(펄스·전원은 이미 끊었다): 구동 중이었으면 ACT_END + FAULT 0x0B */
     uint8_t was_active; /* enc_fault 때 구동 중이었다 */
+    uint8_t enc_recover; /* 영점이 없는 동안 잃었던 엔코더가 다시 읽힌다: FAULT 0x0B를 푼다(2026-12-01 사용자 결정) */
     uint8_t resend;     /* 밀림이 가라앉았다: 같은 목표로 다시 구동한다(새 ACT_SPAN) */
     uint8_t map_bad;    /* 보정을 다 써도 도착하지 못했다(PTR.MAP 틀림, 로그) */
 } ptr_ev_t;
@@ -36,7 +37,14 @@ typedef struct {
 typedef struct {
     uint32_t moves, arrive, corr, map_bad, stall, slip, abort_n, enc_err, enc_fault;
     uint8_t status;     /* 마지막 STATUS 바이트 */
+    uint8_t enc_ok;     /* 마지막 판독이 성공했다(자석 감지 포함) */
+    uint8_t why;        /* 마지막 실패 사유 PTR_WHY_* (진단 전용, 판정에 쓰지 않는다) */
+    uint8_t bus_clear;  /* 부팅 때 SDA가 낮아 버스를 풀었다(SCL 펄스 수, 0 = 필요 없었다) */
+    uint8_t boot_tries; /* 부팅 판독 시도 수 */
 } ptr_drv_stats_t;
+
+/* 엔코더 판독 실패 사유(진단): 주소 무응답(배선·전원·주소), 시간 초과(버스 붙잡힘·풀업), 읽기 실패, 자석 없음(STATUS MD = 0) */
+enum { PTR_WHY_NONE = 0, PTR_WHY_NAK = 1, PTR_WHY_TIMEOUT = 2, PTR_WHY_READ = 3, PTR_WHY_NO_MAGNET = 4 };
 
 /* 서보 전원 끔, 펄스 없음, I²C0, 엔코더 STATUS·각 읽기. 반환 1 = 구동할 수 있다 */
 int ptr_drv_init(uint64_t now);

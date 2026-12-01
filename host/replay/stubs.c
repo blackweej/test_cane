@@ -78,12 +78,12 @@ void ble_svc_event(const uint8_t *ev, size_t len) {
  * 하드웨어 결과(엔코더로 정한 도착·걸림·고장)는 실기 로그의 PTR 상태로, 서보 구동 구간(ptr_active)은 ACT(서보)로 받는다.
  * 재생의 out_arb가 내는 서보 ACT는 이 표에 넣지 않는다(실기 구간이 기준). */
 static as_tab_t s_pspan;
-static uint8_t s_pst = PM_IDLE, s_pactive, s_pend_stall, s_pend_fault, s_pdev;
+static uint8_t s_pst = PM_IDLE, s_pactive, s_pend_stall, s_pend_fault, s_pend_recover, s_pdev;
 
 void stub_ptr_reset(void) {
     as_init(&s_pspan);
     s_pst = PM_IDLE;
-    s_pactive = s_pend_stall = s_pend_fault = s_pdev = 0;
+    s_pactive = s_pend_stall = s_pend_fault = s_pend_recover = s_pdev = 0;
 }
 
 /* 자기 시험의 실기 흉내: 구간을 실제 ptr_drv처럼 out_arb의 호출로 적는다(재생은 로그의 ACT로) */
@@ -92,6 +92,7 @@ void stub_ptr_device(int on) { s_pdev = (uint8_t)(on != 0); }
 void stub_ptr_state(uint8_t st) {
     if (st == PM_STALLED && s_pst != PM_STALLED) s_pend_stall = 1;
     if (st == PM_FAULT && s_pst != PM_FAULT) s_pend_fault = 1;
+    if (st == PTR_ST_NO_ZERO && s_pst == PM_FAULT) s_pend_recover = 1;   /* 영점 없음에서 엔코더가 다시 읽힘(ptr_drv) */
     s_pst = st;
 }
 
@@ -102,7 +103,7 @@ void stub_ptr_span(uint16_t id, uint64_t t_on, uint64_t t_off, uint64_t now) {
 
 int ptr_drv_init(uint64_t now) {
     (void)now;
-    s_pend_stall = s_pend_fault = 0;   /* 부팅 때의 고장은 out_arb_ptr_init이 상태로 직접 본다 */
+    s_pend_stall = s_pend_fault = s_pend_recover = 0;   /* 부팅 때의 고장은 out_arb_ptr_init이 상태로 직접 본다 */
     return ptr_drv_usable();
 }
 
@@ -145,6 +146,10 @@ void ptr_drv_poll(uint64_t now, ptr_ev_t *ev) {
         ev->enc_fault = 1;
         ev->was_active = s_pactive;
         s_pactive = 0;
+    }
+    if (s_pend_recover) {
+        s_pend_recover = 0;
+        ev->enc_recover = 1;
     }
 }
 
@@ -221,6 +226,14 @@ void pi_hw_uart_write(const uint8_t *buf, size_t n) {
 uint32_t pi_hw_pulse_dropped(void) { return 0; }
 
 void ble_svc_f3_result(const uint8_t *v, size_t len) {
+    (void)v;
+    (void)len;
+}
+void ble_svc_reg_candidate(const uint8_t *v, size_t len) {   /* 후보는 EVT 출처 17로 비교한다 */
+    (void)v;
+    (void)len;
+}
+void ble_svc_sync_ack(const uint8_t *v, size_t len) {
     (void)v;
     (void)len;
 }

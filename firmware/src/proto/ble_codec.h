@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "contract.h"
+#include "params.h"   /* P_F2_STEPS_MAX(reg_candidate 단 수 상한) */
 
 #define BLE_U16_INVALID 0xFFFFu
 #define BLE_U8_INVALID 0xFFu
@@ -129,5 +130,44 @@ size_t nav_status_encode(uint8_t out[NAV_STATUS_LEN], float cane_heading_deg, ui
 size_t f3_result_encode(uint8_t out[F3_RESULT_LEN], const f3_result_t *r);
 /* 반환 0 성공, <0 형식 오류(길이·범위·상태 규칙) */
 int f3_result_decode(const uint8_t *in, size_t len, f3_result_t *out);
+
+/* ── Reference 서비스 0300 (§9.3 [합의], §6.6) ── */
+#define REG_ARM_LEN 1               /* 대기 시간 s u8 (0이면 F2.REG_WINDOW) */
+#define REF_SYNC_HEADER_LEN 6       /* 문서 버전 u16 · 오프셋 u16 · 전체 길이 u16 */
+#define REF_ID_MAX 16               /* ref_select·문서 id UTF-8 ≤ 16 B */
+#define SYNC_ACK_LEN 3              /* 적용 버전 u16 · 상태 u8 */
+#define REG_CAND_N_MAX P_F2_STEPS_MAX
+#define REG_CANDIDATE_MAX_LEN (2 + 2 + 1 + 2 * REG_CAND_N_MAX + 1)
+
+/* sync_ack 상태(§9.3 [합의]) */
+enum {
+    SYNC_ACK_APPLIED = 0, SYNC_ACK_SAVED = 1, SYNC_ACK_MISSING = 2, SYNC_ACK_JSON = 3, SYNC_ACK_TOO_BIG = 4,
+    SYNC_ACK_FLASH = 5, SYNC_ACK_SAME = 6,
+};
+/* reg_candidate 경고 비트(§6.6) */
+enum { REG_WARN_SD = 1u << 0, REG_WARN_FIRST_FROM_IMU = 1u << 1, REG_WARN_SEVERE = 1u << 2 };
+
+typedef struct {
+    uint16_t median_0p1mm, sd_0p1mm;
+    uint8_t n;                               /* 쓸 수 있는 단만, ≤ REG_CAND_N_MAX */
+    uint16_t risers_0p1mm[REG_CAND_N_MAX];
+    uint8_t warn;                            /* REG_WARN_* */
+} reg_candidate_t;
+
+typedef struct {
+    uint16_t version, offset, total;
+    const uint8_t *data;                     /* 입력 버퍼 안(복사하지 않음) */
+    size_t len;
+} ref_sync_chunk_t;
+
+/* 반환: 쓴 바이트 수(5 + 2n + 1), n이 범위 밖이면 0 */
+size_t reg_candidate_encode(uint8_t *out, size_t cap, const reg_candidate_t *c);
+/* 반환 3. CANE_CONTRACT_SYNC_ACK_PENDING이 0이면 상태 0(적용·저장 대기)은 내지 않는다(반환 0, §9.5 합의표 "끔") */
+size_t sync_ack_encode(uint8_t out[SYNC_ACK_LEN], uint16_t version, uint8_t status);
+/* 반환 0 성공, <0 머리보다 짧다 */
+int ref_sync_decode(const uint8_t *in, size_t len, ref_sync_chunk_t *out);
+/* Reference 쓰기 길이 검사(상태 없음, 콜백 문맥): reg_arm 1 B, ref_sync ≥ 6 B, ref_select 1–16 B.
+ * 반환 BLE_CFG_OK 또는 BLE_CFG_ERR_LEN. 다른 특성은 BLE_CFG_OK(검사 대상 아님) */
+int ble_ref_write_check(uint16_t ch, const uint8_t *b, size_t n);
 
 #endif

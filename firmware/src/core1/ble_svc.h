@@ -17,7 +17,9 @@
  * 주기 송신: nav_status BLE.PERIODS.nav_status, metrics BLE.PERIODS.metrics(ADR-010: 평소 nav_input 1 Hz + nav_status 1 Hz + 사건).
  * BLE_IN 레코드(§10.2): 쓰기마다 (특성 xxxx, 원 바이트). [제안] 특성 0x0000 = 연결 상태 1 B(1 연결, 0 끊김): 재생이 f1_nav의
  *   연결 입력을 같은 순서로 다시 만든다(§12.3).
- * 아직 없는 기능(쓰기는 기록하고 받아만 둔다): Reference(f5_ref, 세션 3), f3_result(세션 3), Calibration(세션 4), Battery(세션 4),
+ * Reference(0300): 쓰기 길이를 콜백에서 검사하고(ble_ref_write_check, 어기면 ATT 0x0D) 메인 루프가 f5_ref로 넘긴다.
+ *   reg_candidate·sync_ack notify는 f5_ref가 ble_svc_reg_candidate·ble_svc_sync_ack로 부른다. sync_ack read = 마지막으로 낸 값.
+ * 아직 없는 기능(쓰기는 기록하고 받아만 둔다): Calibration(세션 4), Battery(세션 4),
  *   config 0x01 h₀(저장, 세션 4). config 0x10 문턱 재정의는 키 해시 정의가 없어([합의]) 모두 거부한다. */
 #ifndef CANE_CORE1_BLE_SVC_H
 #define CANE_CORE1_BLE_SVC_H
@@ -41,6 +43,10 @@ void ble_svc_poll(uint64_t now);
 void ble_svc_event(const uint8_t *ev, size_t len);
 /* f3_result 7 B(§9.3): read 값으로 두고 notify. f3_coord가 측정마다 부른다 */
 void ble_svc_f3_result(const uint8_t *v, size_t len);
+/* reg_candidate notify(§9.3, f5_ref가 등록 후보마다). 연결이 없으면 버린다 */
+void ble_svc_reg_candidate(const uint8_t *v, size_t len);
+/* sync_ack notify(§9.3, f5_ref). read 값은 f5_ref가 보관한다 */
+void ble_svc_sync_ack(const uint8_t *v, size_t len);
 /* 버튼 길게: 페어링 창을 연다(HINT 2) */
 void ble_svc_pair_window(uint64_t now);
 int ble_svc_connected(void);

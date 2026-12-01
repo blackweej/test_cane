@@ -16,7 +16,9 @@
 #include "ble_svc.h"
 #include "f1_nav.h"
 #include "f3_coord.h"
+#include "f5_ref.h"
 #include "pi_power.h"
+#include "proto_bytes.h"
 #include "uart_frame.h"
 #include "uart_link.h"
 #include "f4_pipe.h"
@@ -26,6 +28,7 @@
 #include "mode_mgr.h"
 #include "out_arb.h"
 #include "params.h"
+#include "ptr_drv.h"
 #include "rec.h"
 #include "replay.h"
 #include "tof_cols.h"
@@ -213,6 +216,15 @@ static us_sample_t us_sample(uint64_t t_trig, double r, int up) {
 #define SIM_BLE_ON (1500 * MS)
 #define SIM_BLE_OFF (12000 * MS)
 #define SIM_NAV_SEQ0 250   /* 순번 넘어감(255 → 0)을 지나게 */
+/* 세션 3 Reference: 2.0 s에 앱 배치(RefStairJson)의 기준 문서를 기본 MTU 조각(14 B)으로. 기준 170.0 mm, sd 2.0, samples 4 →
+ * 9.30 s RESULT(170.0·172.0·191.0, 중앙값 172.0)와 비교: Δ 2 mm ≤ τ_c 10 mm → 단계 0 */
+#define SIM_REF_SYNC (2000 * MS)
+#define SIM_REF_VER 5
+#define SIM_REF_CHUNK 14
+static const char k_ref_doc[] =
+    "{\"schema\":2,\"version\":5,\"active\":\"s1\",\"refs\":[{\"id\":\"s1\",\"label\":\"집 계단\",\"riser_mm\":170.0,"
+    "\"tread_mm\":null,\"samples\":4,\"sd_mm\":2.0,\"ts\":1795400000000,\"calib_id\":3}]}";
+static uint32_t s_ref_sent;
 static uint8_t s_nav_seq = SIM_NAV_SEQ0;
 static uint32_t s_nav_sent;
 
@@ -297,6 +309,7 @@ static void sim_device(FILE *log) {
     f1_nav_init(now);
     fault_mgr_init(now);
     f3_coord_init();
+    f5_ref_init();
     pi_power_init(now);
     out_arb_ptr_init(now);
     const char *init = "S1INIT imu=1 whoami=0x6b tof=1 tof_st=0 us=1";
@@ -415,6 +428,22 @@ static void sim_device(FILE *log) {
             size_t n = log_ble_in_payload(p, BLE_IN_CONN, &c, 1);
             rec_put(now, LK_BLE_IN, p, n);
             f1_nav_conn(c, now);
+            f5_ref_conn(c, now);
+        }
+        if (now == SIM_REF_SYNC) {   /* ref_sync 조각들(같은 루프 시각, 앱 Codec.chunkRefSync 순서) */
+            size_t total = sizeof k_ref_doc - 1u;
+            for (size_t off = 0; off < total; off += SIM_REF_CHUNK) {
+                size_t l = total - off < SIM_REF_CHUNK ? total - off : SIM_REF_CHUNK;
+                uint8_t b[REF_SYNC_HEADER_LEN + SIM_REF_CHUNK], p[LOG_PAYLOAD_MAX];
+                pb_put_u16(b, SIM_REF_VER);
+                pb_put_u16(b + 2, (uint16_t)off);
+                pb_put_u16(b + 4, (uint16_t)total);
+                memcpy(b + REF_SYNC_HEADER_LEN, k_ref_doc + off, l);
+                size_t n = log_ble_in_payload(p, BLE_CH_REF_SYNC, b, REF_SYNC_HEADER_LEN + l);
+                rec_put(now, LK_BLE_IN, p, n);
+                f5_ref_rx(BLE_CH_REF_SYNC, b, REF_SYNC_HEADER_LEN + l, now);
+                s_ref_sent++;
+            }
         }
         if (now >= SIM_BLE_ON && now < SIM_BLE_OFF && (now - SIM_BLE_ON) % S == 0) {
             uint8_t b[NAV_INPUT_LEN], p[LOG_PAYLOAD_MAX];
@@ -529,7 +558,7 @@ int main(void) {
     CHECK(st.started && !st.midstream && st.t_init == T0);
     CHECK(st.bad_crc == 0 && st.align_no_src == 0);
     CHECK(st.align > 0 && st.core > 0 && st.btn == 2);
-    CHECK(st.ble_in == s_nav_sent + 2);   /* 연결·끊김 + nav_input */
+    CHECK(st.ble_in == s_nav_sent + 2 + s_ref_sent);   /* 연결·끊김 + nav_input + ref_sync 조각 */
     replay_stats_t st2;
     replay_run(bd, nd, r2, &st2);
     uint8_t *b1 = slurp(r1, &n1), *b2 = slurp(r2, &n2);
@@ -561,12 +590,20 @@ int main(void) {
     {
         size_t nm = parse(bd, nd, s_b, CAP, LK_MEAS);
         CHECK(nm == 1 && s_b[0].len > 3 && s_b[0].p[s_b[0].len - 2] == 1 /* 심함 */ &&
-              (int8_t)s_b[0].p[s_b[0].len - 1] == -128);
+              (int8_t)s_b[0].p[s_b[0].len - 1] == 0 /* 기준 170.0 mm와 Δ 2 mm → 단계 0 */);
         f3_coord_stats_t fc;
         f3_coord_get_stats(&fc);
         CHECK(fc.n_ok == 1 && fc.n_pulse == 3 && fc.status_n[2][0] == 1);
-        printf("  F2 측정: Pi 기동 → READY → 노출 %lu → RESULT OK(방향 +1, 심함), MEAS 레코드 %zu\n",
+        printf("  F2 측정: Pi 기동 → READY → 노출 %lu → RESULT OK(방향 +1, 심함, 기준 비교 단계 0), MEAS 레코드 %zu\n",
                (unsigned long)fc.n_pulse, nm);
+        /* Reference: 조각 n개 중 마지막에만 sync_ack 0(적용), 버전 5, 활성 기준 1개 */
+        f5_ref_stats_t rs;
+        f5_ref_get_stats(&rs);
+        CHECK(s_ref_sent > 1 && rs.sync_applied == 1 && rs.sync_err == 0 && rs.have_doc && rs.doc_version == SIM_REF_VER &&
+              rs.n_refs == 1 && rs.active == 0);
+        CHECK(has_evt(s_a, ne, EVT_SRC_F5REF, F5E_SYNC, 0 /* 적용 */, SIM_REF_SYNC, SIM_REF_SYNC + 1));
+        printf("  Reference: ref_sync 조각 %lu개 → sync_ack 0(v%u), 기준 %u개, 활성 %d\n", (unsigned long)s_ref_sent,
+               rs.doc_version, rs.n_refs, rs.active);
     }
     CHECK(has_evt(s_a, ne, 1, MD_WALK, MD_STOP, 11000 * MS, 11001 * MS));
 #if defined(P_STILL_TH_MISSING) || defined(P_PTR_ENC_ZERO_MISSING)
@@ -636,6 +673,32 @@ int main(void) {
         }
         CHECK(plays > 0 && ordered == plays);
         printf("  I9 순서: 재생 %zu번(부호 %zu번) 모두 바로 앞에 ACT_SPAN 기록 %s\n", plays, codes, ordered == plays ? "있음" : "없음(위반)");
+    }
+
+    /* 5. 영점이 없는 동안의 엔코더 고장은 고정하지 않는다(2026-12-01 사용자 결정, §13 #53 ⑦): PTR 상태 6 → 5 → 6이면
+     *    FAULT 0x0B가 났다가 풀린다. 6이 아닌 쪽(걸림 3)으로 바뀌면 풀지 않는다 */
+    {
+        uint64_t t = 1000 * MS;
+        stub_ptr_reset();
+        stub_ptr_state(PTR_ST_NO_ZERO);
+        out_arb_init();
+        fault_mgr_init(t);
+        CHECK(out_arb_ptr_init(t) == 0 && !fault_active(FAULT_POINTER));
+        stub_ptr_state(PM_FAULT);
+        out_arb_step(t += 20 * MS);
+        int lost = fault_active(FAULT_POINTER);
+        stub_ptr_state(PTR_ST_NO_ZERO);
+        out_arb_step(t += 20 * MS);
+        int back = !fault_active(FAULT_POINTER);
+        stub_ptr_state(PM_FAULT);
+        out_arb_step(t += 20 * MS);
+        int again = fault_active(FAULT_POINTER);
+        stub_ptr_state(PM_STALLED);
+        out_arb_step(t += 20 * MS);
+        int kept = fault_active(FAULT_POINTER);
+        CHECK(lost && back && again && kept);
+        printf("  엔코더(영점 없음): 잃음 → FAULT 0x0B %s, 다시 읽힘 → 풀림 %s, 다시 잃음 %s, 걸림에서는 유지 %s\n", lost ? "예" : "아니오",
+               back ? "예" : "아니오", again ? "예" : "아니오", kept ? "예" : "아니오");
     }
 
     printf("재생 자기 시험: EVT %zu, DECISION %zu, ALIGN %zu (기다림 %d, 버림 %d, 자세 없음 %d) — %s\n", n_evt, n_dec, na,

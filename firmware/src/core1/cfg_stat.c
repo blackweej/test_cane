@@ -118,9 +118,13 @@ static struct {
 
 void stat_init_emit(uint64_t now_us) {
     char s[TEXT_MAX + 1];
-    int n = snprintf(s, sizeof s, "S1INIT imu=%d whoami=0x%02lx tof=%d tof_st=%lu us=%d ptr=%d ble=%d", s_init.imu_ok,
-                     (unsigned long)s_init.whoami, s_init.tof_ok, (unsigned long)s_init.tof_status, s_init.us_ok,
-                     s_init.ptr_ok, s_init.ble_ok);
+    /* ptr = 구동할 수 있다(영점이 없으면 늘 0). enc = 엔코더가 지금 읽힌다(자석 감지 포함), enc_why = 마지막 실패 사유
+     * (PTR_WHY_*: 1 주소 무응답, 2 시간 초과, 3 읽기 실패, 4 자석 없음). 포트가 열릴 때 다시 내므로 그때의 값이다 */
+    out_arb_ptr_stats_t pt;
+    out_arb_ptr_stats(&pt);
+    int n = snprintf(s, sizeof s, "S1INIT imu=%d whoami=0x%02lx tof=%d tof_st=%lu us=%d ptr=%d ble=%d enc=%u enc_why=%u",
+                     s_init.imu_ok, (unsigned long)s_init.whoami, s_init.tof_ok, (unsigned long)s_init.tof_status,
+                     s_init.us_ok, s_init.ptr_ok, s_init.ble_ok, pt.enc_ok, pt.enc_why);
     text(now_us, s, n);
 }
 
@@ -178,10 +182,11 @@ void stat_tick(uint64_t now_us) {
     /* ToF는 셋째 줄: 줄 b가 긴 기록에서 255 B를 넘어 끝이 잘린다. unconn(포트가 닫혀 넣지 않은 레코드)도 줄 a가 차서 여기 둔다 */
     n = snprintf(s, sizeof s,
                  "S1STAT c tof=%lu tof_int=%lu tof_poll=%lu tof_err=%lu tof_rd_max=%lu tof_dup=%lu unconn=%lu "
-                 "us_hold=%lu us_sync=%lu",
+                 "us_hold=%lu us_sync=%lu tof_nofr=%lu tof_go2=%lu",
                  (unsigned long)t.frames, (unsigned long)t.int_frames, (unsigned long)t.poll_frames,
                  (unsigned long)t.read_errors, (unsigned long)t.read_us_max, (unsigned long)t.int_dup,
-                 (unsigned long)r.unconn, (unsigned long)u.holds, (unsigned long)u.resyncs);
+                 (unsigned long)r.unconn, (unsigned long)u.holds, (unsigned long)u.resyncs,
+                 (unsigned long)t.noframe_events, (unsigned long)t.go2_status);
     text(now_us, s, n);
     /* 넷째 줄(세션 1): 거리 사건 처리(§3.3)와 코어0 정지·반환점. 폐기율 = al_drop / (ev_us + ev_usu + ev_tof) (T1 층 2) */
     f4_pipe_stats_t f;
@@ -219,6 +224,13 @@ void stat_tick(uint64_t now_us) {
                  (unsigned long)pt.ptr_refused, (unsigned long)pt.ptr_deferred, (unsigned long)pt.ptr_resend,
                  (unsigned long)pt.ptr_stall, (unsigned long)pt.ptr_enc_fault, (unsigned long)(pt.ptr_on_us / US_PER_MS_U),
                  (unsigned long)c0->act_end_ignored);
+    text(now_us, s, n);
+    /* 엔코더 진단(T1-1.22): 줄 f가 255 B에 가까워 따로. 값은 모두 정수(host/s1 STAT_RE). enc_st = STATUS 바이트(10진),
+     * enc_d10 = 지금 엔코더각 0.1°(영점이 없으면 원값각), ptr_st = PTR 레코드 상태 */
+    n = snprintf(s, sizeof s,
+                 "S1STAT i enc_ok=%u enc_why=%u enc_st=%u enc_err=%lu enc_clr=%u enc_try=%u ptr_st=%u enc_d10=%ld",
+                 pt.enc_ok, pt.enc_why, pt.enc_status, (unsigned long)pt.enc_err, pt.enc_bus_clear, pt.enc_boot_tries,
+                 pt.ptr_state, (long)(pt.enc_deg * 10.0f));
     text(now_us, s, n);
     /* 일곱째 줄(세션 3): Pi 전원·UART·F2 측정(T1-1.22 Pi, T1-3.3·3.4, T1-4.10–4.12) */
     pi_power_stats_t pp;

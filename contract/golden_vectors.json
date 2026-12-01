@@ -1,5 +1,5 @@
 {
-  "_about": "펌웨어(C), 호스트(Python), Android 앱(Kotlin)이 모두 같은 바이트를 내고 읽는지 확인하는 기준 벡터. 리틀 엔디언. 바이트 배치는 docs/firmware_spec.md §9. 이 파일을 바꾸면 세 저장소의 테스트를 모두 다시 돌린다. 버전 2 (최종 설계 문서 v3, 10-31): BLE f3_result v3, 사건 0x01 채널 비트, F2 측정 상태 실패 사유 추가, FAULT 0x0C·0x0D, UART CAPTURE_REQ v3·POSES·RESULT v3. _superseded 아래 항목은 옛 배치이며 어떤 구현도 내지 않는다(회귀 확인용으로만 남김). 2026-11-22(세션 2): ble에 사건 0x10·0x40·0x41, config read·쓰기 검사, metrics TLV를 더했다. 기존 바이트는 바뀌지 않아 버전은 2 그대로다. 2026-11-22(세션 3): uart에 READY·RETRY·CAPTURE_DONE·ABORT·FAIL·HALT를 더했다(Pico–Pi 사이라 앱과 무관, 버전 2 그대로).",
+  "_about": "펌웨어(C), 호스트(Python), Android 앱(Kotlin)이 모두 같은 바이트를 내고 읽는지 확인하는 기준 벡터. 리틀 엔디언. 바이트 배치는 docs/firmware_spec.md §9. 이 파일을 바꾸면 세 저장소의 테스트를 모두 다시 돌린다. 버전 2 (최종 설계 문서 v3, 10-31): BLE f3_result v3, 사건 0x01 채널 비트, F2 측정 상태 실패 사유 추가, FAULT 0x0C·0x0D, UART CAPTURE_REQ v3·POSES·RESULT v3. _superseded 아래 항목은 옛 배치이며 어떤 구현도 내지 않는다(회귀 확인용으로만 남김). 2026-11-22(세션 2): ble에 사건 0x10·0x40·0x41, config read·쓰기 검사, metrics TLV를 더했다. 기존 바이트는 바뀌지 않아 버전은 2 그대로다. 2026-11-22(세션 3): uart에 READY·RETRY·CAPTURE_DONE·ABORT·FAIL·HALT를 더했다(Pico–Pi 사이라 앱과 무관, 버전 2 그대로). 2026-11-26(세션 3 Reference 서비스): ble에 reg_candidate, sync_ack, ref_sync 조각 머리, Reference 쓰기 길이 검사를 더했다. 기존 바이트는 바뀌지 않아 버전은 2 그대로다.",
   "_version": 2,
   "crc16": {
     "algorithm": "CRC-16/CCITT-FALSE: poly 0x1021, init 0xFFFF, refin false, refout false, xorout 0x0000. 프레임에는 리틀 엔디언 2바이트로 싣는다",
@@ -236,6 +236,94 @@
       },
       "hex": "01 02 03 00 02 02 0C 00 03 02 61 58 04 04 29 00 46 05 05 03 02 01 00 06 04 00 00 00 00 07 02 2E 00 08 02 02 00 09 02 00 00 0A 02 03 00 0B 01 0E 0E 01 00 0F 02 02 00",
       "note": "세션 2 펌웨어가 내는 모양: 0x0C(측정, 세션 3)·0x0D(리셋 수, 저장이 생기는 세션 4) 없음, Pi 기동 0·전원 0"
+    },
+    "reg_candidate": {
+      "fields": {
+        "median_0p1mm": 1723,
+        "sd_0p1mm": 13,
+        "n": 3,
+        "risers_0p1mm": [
+          1710,
+          1723,
+          1736
+        ],
+        "warn": "0x02 FIRST_FROM_IMU 단 포함"
+      },
+      "hex": "BB 06 0D 00 03 AE 06 BB 06 C8 06 02",
+      "note": "[합의] spec §9.3·§6.6. 중앙값·표준편차·단차 0.1 mm u16, n u8(쓸 수 있는 단만), 경고 비트 u8: bit0 sd > F2.REG_SD_WARN, bit1 FIRST_FROM_IMU 단 포함, bit2 균일성 심함. 171.0·172.3·173.6 mm → 중앙값 172.3, 표본 표준편차 1.3 mm"
+    },
+    "sync_ack_applied": {
+      "fields": {
+        "version": 7,
+        "status": "0 RAM 적용·저장 대기"
+      },
+      "hex": "07 00 00",
+      "note": "[합의] spec §9.3 sync_ack 상태. 앱은 0을 성공으로 다룬다. CANE_CONTRACT_SYNC_ACK_PENDING이 꺼지면 상태 0은 보내지 않는다(저장 뒤 1만)"
+    },
+    "sync_ack_same": {
+      "fields": {
+        "version": 7,
+        "status": "6 같은 버전(변화 없음)"
+      },
+      "hex": "07 00 06",
+      "note": "[합의] 지금 캐시와 같은 버전의 문서를 다 받으면 해석하지 않고 6"
+    },
+    "ref_sync_chunk": {
+      "fields": {
+        "version": 7,
+        "offset": 0,
+        "total": 120,
+        "data_ascii": "{\"schema\":2"
+      },
+      "hex": "07 00 00 00 78 00 7B 22 73 63 68 65 6D 61 22 3A 32",
+      "note": "[합의] spec §9.3 ref_sync: 문서 버전 u16 · 오프셋 u16 · 전체 길이 u16 · 조각. 조각은 기준 계단 문서(JSON schema 2, 앱 RefStairJson)의 UTF-8 바이트"
+    },
+    "ref_write_checks": {
+      "cases": [
+        {
+          "char": "reg_arm",
+          "hex": "3C",
+          "expect": "OK",
+          "why": "60 s"
+        },
+        {
+          "char": "reg_arm",
+          "hex": "00",
+          "expect": "OK",
+          "why": "0 = F2.REG_WINDOW"
+        },
+        {
+          "char": "reg_arm",
+          "hex": "3C 00",
+          "expect": "REJECT 1",
+          "why": "1 B가 아님"
+        },
+        {
+          "char": "ref_sync",
+          "hex": "07 00 00 00 78",
+          "expect": "REJECT 1",
+          "why": "머리 6 B보다 짧다"
+        },
+        {
+          "char": "ref_sync",
+          "hex": "07 00 00 00 00 00",
+          "expect": "OK",
+          "why": "빈 조각(길이 검사만, 내용은 sync_ack로 답한다)"
+        },
+        {
+          "char": "ref_select",
+          "hex": "73 74 61 69 72 2D 31",
+          "expect": "OK",
+          "why": "id 'stair-1'"
+        },
+        {
+          "char": "ref_select",
+          "hex": "30 31 32 33 34 35 36 37 38 39 30 31 32 33 34 35 36",
+          "expect": "REJECT 1",
+          "why": "17 B > 16 B"
+        }
+      ],
+      "note": "Reference 쓰기 길이 검사(펌웨어 ble_ref_write_check = Python check_ref_write). REJECT 1 → ATT 0x0D(길이). 빈 쓰기도 REJECT 1"
     }
   },
   "uart": {

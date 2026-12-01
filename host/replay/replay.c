@@ -11,6 +11,7 @@
 #include "dist_pipe.h"
 #include "f1_nav.h"
 #include "f3_coord.h"
+#include "f5_ref.h"
 #include "f4_pipe.h"
 #include "fault_mgr.h"
 #include "log_frame.h"
@@ -109,6 +110,7 @@ static void fw_init(uint64_t now) {
     f1_nav_init(now);
     fault_mgr_init(now);
     f3_coord_init();
+    f5_ref_init();
     pi_power_init(now);
     out_arb_ptr_init(now);   /* 대역: 부팅 PTR 레코드의 상태(엔코더 고장이면 FAULT 0x0B) */
     if (!s_imu_ok) fault_raise(FAULT_IMU, now);
@@ -237,6 +239,9 @@ static void do_ble_in(uint64_t N, const uint8_t *p, uint8_t len) {   /* ble_svc 
     uint8_t n = (uint8_t)(len - 2);
     if (ch == BLE_IN_CONN && n >= 1) {
         f1_nav_conn(d[0], N);
+        f5_ref_conn(d[0], N);
+    } else if (ch == BLE_CH_REG_ARM || ch == BLE_CH_REF_SYNC || ch == BLE_CH_REF_SELECT) {
+        f5_ref_rx(ch, d, n, N);
     } else if (ch == BLE_CH_NAV_INPUT) {
         f1_nav_rx(d, n, N);
     } else if (ch == BLE_CH_CONFIG) {

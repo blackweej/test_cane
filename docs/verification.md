@@ -140,6 +140,7 @@ python -m s1.capture --port COM5 --purpose ptr --purpose ble --scene indoor --po
 | T1-4.14 | 보정 COMMIT 거절 | 범위 밖 값 거절(`CAL.ACC_PASS`) | 보정 서비스 | S6, E5 | 세션 4 |
 | T1-4.15 | 재부팅 뒤 첫 판정 | 워치독·셀 접점 재부팅 → 첫 F1 판정 시간(`SYS.REBOOT_FIRST`) | 부팅 순서 | S6 | 세션 4 |
 | T1-4.16 | 부호 재생 | 부호표 재생, 끊긴 부호는 처음부터 | haptic_patterns | S7 | 세션 4 |
+| T1-4.17 | 기준 계단 왕복 | 실기 앱: 연결 때 ref_sync → sync_ack 0(같은 버전 다시면 6), reg_arm → 측정 → reg_candidate(앱 등록), 다음 측정 f3_result 비교 단계 ≠ −128, 재부팅 뒤 앱이 다시 보냄 | f5_ref, ble_svc, proto | — | 세션 3, 판정 도구는 아직 없음(EVT 출처 17·BLE_IN·MEAS로 본다) |
 
 ## 3. 시험 2 — 지팡이 장착
 
@@ -221,7 +222,7 @@ V1·V3·V3′(T3-1.1–1.3, T3-2.1)이 실패하면 §1 사용자 결정 1을 �
 | T3-0.2 | C 단위 시험 | ctest 통과(정적 단언 I1·I2 포함) | 해당 시험 | S0 | 언제나 |
 | T3-0.3 | Python 시험 | pytest 통과(skip 수로 RAM 시험이 돌았는지 본다) | 해당 시험 | — | 언제나 |
 | T3-0.4 | 불변 조건 깨뜨리기 | 명세 §3.5의 깨뜨리는 시험: I3, I4, I7, I9, I11, I13, I14, I15, I16, I17, 포인터 ACT_SPAN | 해당 모듈 | S3–S5 | 그 모듈을 만드는 세션. 있음: I3 ctest `ground_est`, I4 `align_i4`, I5·I9 `i9_i5_breaks_outside_owner`(+ 구동 전 ACT_SPAN 순서 `replay_selftest`), I7 `i7_breaks_*`, I13 `i13_breaks_outside_us_seq`, I14·I15·I16 pytest(`pi/tests`, `host/tests/test_protocol.py`, `tools/tests/test_check_tools.py`), I17 `arb_rules`, 포인터 ACT_SPAN `ptr_map_act_span`(늘리려는 ACT_END 무시, 모든 구동에서 실제 끝 ≤ 예상 끝). 남음: I11(flash_q, 세션 4) |
-| T3-0.5 | 경계·반례 | CLAUDE.md 테스트 원칙의 경계(359°↔1°, 무효값, u8 순번, u64 시각, epoch, ψ 전환)와 반례(n = 2 균일성, `uart.result_v3`) | 해당 식 | — | 그 식을 만드는 세션. 있음: 359°↔1° `dist_pipe`·`mathx_max_error`, 무효값 0xFFFF `s1_algo`·`log_records_c_and_python`, u32 µs 넘어감 `align_i4`, epoch 경계 보간 `align_i4`·`dist_pipe`, ψ 전환 `core0_algo`, n = 2 반례 `host/tests/test_f2sim.py`(기준 구현), `uart.result_v3` `golden_vectors_c_and_python`, u8 순번 255 → 0 `f3_nav`·`replay_selftest`(nav_input 순번 250 → 4, 누락 0). 남음: n = 2 반례의 C 구현(f5_ref, 세션 3) |
+| T3-0.5 | 경계·반례 | CLAUDE.md 테스트 원칙의 경계(359°↔1°, 무효값, u8 순번, u64 시각, epoch, ψ 전환)와 반례(n = 2 균일성, `uart.result_v3`) | 해당 식 | — | 그 식을 만드는 세션. 있음: 359°↔1° `dist_pipe`·`mathx_max_error`, 무효값 0xFFFF `s1_algo`·`log_records_c_and_python`, u32 µs 넘어감 `align_i4`, epoch 경계 보간 `align_i4`·`dist_pipe`, ψ 전환 `core0_algo`, n = 2 반례 `host/tests/test_f2sim.py`(기준 구현), `uart.result_v3` `golden_vectors_c_and_python`, u8 순번 255 → 0 `f3_nav`·`replay_selftest`(nav_input 순번 250 → 4, 누락 0). n = 2 반례의 C 구현 `f3_meas_pi_pwr_unif`(f5_compare) |
 
 ### 층 1 합성 정답
 

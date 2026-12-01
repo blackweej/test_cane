@@ -85,3 +85,30 @@ int8_t f5_compare(const f5_unif_t *u, const f5_ref_t *ref) {
     int8_t lv = a <= tau ? 0 : (a <= P_F2_CMP_TAU_MUCH_FACTOR * tau ? 1 : 2);
     return d < 0.0f ? (int8_t)-lv : lv;
 }
+
+_Static_assert(P_F2_REG_MIN_STEPS >= 2, "표본 표준편차는 단이 둘 이상이어야 한다");
+
+int f5_reg_candidate(const f5_step_t *steps, int n_steps, const f5_unif_t *u, f5_cand_t *o) {
+    memset(o, 0, sizeof *o);
+    int n = 0;
+    float sum = 0.0f;
+    for (int i = 0; i < n_steps && i < P_F2_STEPS_MAX; i++) {
+        if (!f5_usable(steps[i].flags)) continue;
+        o->h[n++] = steps[i].h;
+        sum += steps[i].h;
+        if (steps[i].flags & F5_FLAG_FIRST_FROM_IMU) o->warn |= (uint8_t)F5_WARN_FIRST_FROM_IMU;
+    }
+    o->n = (uint8_t)n;
+    if (n < P_F2_REG_MIN_STEPS) return 0;
+    /* 표본 표준편차 s = √(Σ(h_k − h̄)² / (n − 1)) (§6.6 "그 단들의 표본 표준편차") */
+    float mean = sum / (float)n, ss = 0.0f;
+    for (int i = 0; i < n; i++) {
+        float d = o->h[i] - mean;
+        ss += d * d;
+    }
+    o->sd = mx_sqrtf(ss / (float)(n - 1));
+    o->med = u->med;
+    if (o->sd > P_F2_REG_SD_WARN_SI) o->warn |= (uint8_t)F5_WARN_SD;
+    if (u->state == F5_UNIF_SEVERE) o->warn |= (uint8_t)F5_WARN_SEVERE;
+    return 1;
+}

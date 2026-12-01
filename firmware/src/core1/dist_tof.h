@@ -9,6 +9,7 @@ typedef struct {
     uint32_t frames, int_frames, poll_frames, read_errors, init_status, noframe_events;
     uint32_t read_us_max;
     uint32_t int_dup;   /* 새 프레임 없이 온 INT 엣지(읽지 않고 버림) */
+    uint32_t go2_status;   /* check_data_ready가 낸 마지막 0이 아닌 상태(GO2 오류 상태 포함, ULD 2.0.0 api.c 732–736행), 0 = 없음 */
 } dist_tof_stats_t;
 
 /* I²C 초기화, ULD init(펌웨어 적재, 수백 ms), 8×8·모드·주기·적분 시간, 연속 측정 시작. 반환 1 = 성공 */

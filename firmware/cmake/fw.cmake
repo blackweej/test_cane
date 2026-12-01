@@ -38,7 +38,7 @@ set(ALGO_SRC ${FW}/algo/mathx.c ${FW}/algo/quat.c ${FW}/algo/clockfit.c ${FW}/al
              ${FW}/algo/still.c ${FW}/algo/stopinit.c ${FW}/algo/sweep.c ${FW}/algo/tof_cols.c ${FW}/algo/f2_detect.c
              ${FW}/algo/arb_rules.c ${FW}/algo/mode_rules.c ${FW}/algo/theta_ctr.c ${FW}/algo/dist_pipe.c
              ${FW}/algo/act_span.c ${FW}/algo/f3_nav.c ${FW}/algo/ptr_map.c
-             ${FW}/algo/f5_compare.c ${FW}/algo/pi_pwr.c ${FW}/algo/f3_meas.c)
+             ${FW}/algo/f5_compare.c ${FW}/algo/pi_pwr.c ${FW}/algo/f3_meas.c ${FW}/algo/f5_refdoc.c)
 set(PROTO_SRC ${FW}/src/proto/crc16.c ${FW}/src/proto/log_frame.c ${FW}/src/proto/proto_conv.c ${FW}/src/proto/ble_codec.c
               ${FW}/src/proto/events.c ${FW}/src/proto/uart_frame.c)
 # BTstack의 RAM 플래시 뱅크(본딩 저장소를 RAM에, 규칙 12. pico_btstack 라이브러리에 들어 있지 않아 직접 넣는다, 고치지 않음)
@@ -53,7 +53,7 @@ set(FW_SRC
   ${FW}/src/core1/dist_tof.c ${FW}/src/core1/pwr_sw.c ${FW}/src/core1/uart_link.c ${FW}/src/core1/cfg_stat.c
   ${FW}/src/core1/align.c ${FW}/src/core1/f4_pipe.c ${FW}/src/core1/f2_pipe.c ${FW}/src/core1/out_arb.c
   ${FW}/src/core1/fault_mgr.c ${FW}/src/core1/mode_mgr.c ${FW}/src/core1/f1_nav.c ${FW}/src/core1/ble_svc.c
-  ${FW}/src/core1/pi_power.c ${FW}/src/core1/f3_coord.c
+  ${FW}/src/core1/pi_power.c ${FW}/src/core1/f3_coord.c ${FW}/src/core1/f5_ref.c
   ${FW}/src/haptic/haptic_patterns.c ${FW}/src/haptic/haptic_table.c
   ${FW}/src/drv/button.c ${FW}/src/drv/vib_gpio.c ${FW}/src/drv/ptr_drv.c ${FW}/src/drv/pi_hw.c ${FW}/src/drv/tof_plat/tof_plat.c
   ${FW}/src/store/flash_guard.c
@@ -71,7 +71,7 @@ pico_btstack_make_gatt_header(cane_fw PRIVATE ${FW}/src/ble/cane.gatt)
 target_include_directories(cane_fw PRIVATE
   ${FW}/algo ${FW}/src/gen ${FW}/src/proto ${FW}/src/shared ${FW}/src/core0 ${FW}/src/core1 ${FW}/src/drv ${FW}/src/haptic
   ${FW}/src/drv/tof_plat ${FW}/src/log ${FW}/src/ble
-  ${FW}/third_party/ism330dhcx-pid ${FW}/third_party/vl53l8cx_uld/modules)
+  ${FW}/third_party/ism330dhcx-pid ${FW}/third_party/vl53l8cx_uld/modules ${FW}/third_party/jsmn)
 
 target_compile_definitions(cane_fw PRIVATE
   CANE_FW=1

@@ -27,6 +27,7 @@
 #include "f2_pipe.h"
 #include "f3_coord.h"
 #include "f4_pipe.h"
+#include "f5_ref.h"
 #include "log_frame.h"
 #include "mode_mgr.h"
 #include "out_arb.h"
@@ -294,8 +295,10 @@ static uint16_t att_read_cb(hci_con_handle_t con, uint16_t h, uint16_t off, uint
         n = config_build(v, sizeof v);
     } else if (h == VH(0202)) {
         n = (uint16_t)f3_coord_last_result(v);   /* 측정이 없었으면 길이 0 */
+    } else if (h == VH(0305)) {
+        n = (uint16_t)f5_ref_sync_ack_read(v, sizeof v);   /* 마지막으로 낸 sync_ack, 아직 없으면 길이 0 */
     }
-    /* sync_ack(0305)·cal_record(0504)·Battery: 값이 생기는 세션(3 뒷부분·4)까지 길이 0 */
+    /* cal_record(0504)·Battery: 값이 생기는 세션 4까지 길이 0 */
     return att_read_callback_handle_blob(v, n, off, buf, bsz);
 }
 
@@ -322,6 +325,7 @@ static int att_write_cb(hci_con_handle_t con, uint16_t h, uint16_t mode, uint16_
         int e = config_check(buf, size);
         if (e) return e;
     }
+    if (ble_ref_write_check(ch, buf, size) != BLE_CFG_OK) return ATT_ERROR_INVALID_ATTRIBUTE_VALUE_LENGTH;   /* Reference 길이 */
     rx_push(ch, buf, size);
     return 0;
 }
@@ -446,6 +450,7 @@ static void rx_drain(uint64_t now) {
                 } else {
                     s_ev_n = 0;
                 }
+                f5_ref_conn(e.data[0], now);
                 break;
             case BLE_CH_NAV_INPUT:
                 f1_nav_rx(e.data, e.len, now);
@@ -453,7 +458,12 @@ static void rx_drain(uint64_t now) {
             case BLE_CH_CONFIG:
                 config_apply(e.data, e.len);
                 break;
-            default:   /* Reference·Calibration: 기록만(세션 3·4) */
+            case BLE_CH_REG_ARM:
+            case BLE_CH_REF_SYNC:
+            case BLE_CH_REF_SELECT:
+                f5_ref_rx(e.ch, e.data, e.len, now);   /* 재생도 같은 처리(host/replay do_ble_in) */
+                break;
+            default:   /* Calibration: 기록만(세션 4) */
                 break;
         }
     }
@@ -542,10 +552,16 @@ int ble_svc_connected(void) { return s_con != HCI_CON_HANDLE_INVALID; }
 
 void ble_svc_get_stats(ble_svc_stats_t *out) { *out = s_st; }
 
-void ble_svc_f3_result(const uint8_t *v, size_t len) {
+static void notify_locked(int which, uint16_t handle, const uint8_t *v, size_t len) {
     if (s_con == HCI_CON_HANDLE_INVALID) return;
     async_context_t *ctx = cyw43_arch_async_context();
     async_context_acquire_lock_blocking(ctx);
-    notify(N_F3_RESULT, VH(0202), v, (uint16_t)len);
+    notify(which, handle, v, (uint16_t)len);
     async_context_release_lock(ctx);
 }
+
+void ble_svc_f3_result(const uint8_t *v, size_t len) { notify_locked(N_F3_RESULT, VH(0202), v, len); }
+
+void ble_svc_reg_candidate(const uint8_t *v, size_t len) { notify_locked(N_REG_CAND, VH(0302), v, len); }
+
+void ble_svc_sync_ack(const uint8_t *v, size_t len) { notify_locked(N_SYNC_ACK, VH(0305), v, len); }

@@ -148,7 +148,7 @@ def test_pins_us_and_ticks(ascii_tmp):
     assert rc == 0
     text = h.read_text(encoding="utf-8")
     assert "#define P_US_PINS_IO_GPIO 10\n" in text
-    assert "#define P_USU_PINS_TRIG_GPIO 28\n" in text
+    assert "#define P_USU_PINS_TRIG_GPIO 4\n" in text           # registry v23: GP28 → GP4
     assert "#define P_IMU_PINS_SPI_INST 0\n" in text and "#define P_TOF_PINS_I2C_INST 1\n" in text
     assert "#define P_US_FRAME_US 95000\n" in text                     # 정수, float 아님
     assert "#define P_SYS_LOG_STATS_T_US 1000000\n" in text

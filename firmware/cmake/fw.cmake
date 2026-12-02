@@ -100,7 +100,7 @@ set_source_files_properties(${TP_SRC} PROPERTIES COMPILE_OPTIONS "-w")   # 서�
 
 target_link_libraries(cane_fw PRIVATE
   pico_stdlib pico_multicore pico_bootrom
-  hardware_pio hardware_spi hardware_i2c hardware_uart hardware_clocks hardware_watchdog hardware_sync hardware_pwm
+  hardware_pio hardware_spi hardware_i2c hardware_uart hardware_clocks hardware_watchdog hardware_sync hardware_pwm hardware_adc
   pico_btstack_ble pico_btstack_cyw43)
 # 무선 처리 방식(M2, T1-4.9): poll = 메인 루프에서 cyw43_arch_poll, background = 코어1 낮은 우선 IRQ
 if(CANE_BLE_ARCH STREQUAL "background")

@@ -4,11 +4,11 @@
 """
 from dataclasses import dataclass
 
-REGISTRY_VERSION = 22
-REGISTRY_SHA256 = "b91eca0c53ac4bc59c53c752d9cde62278ddba58c45d2fc14097328260f0c312"
+REGISTRY_VERSION = 23
+REGISTRY_SHA256 = "cb5ccf57de2dd2ef39cea7676db9fb7e5111ecd302e1f4434020621675eb1907"
 G_STD = 9.80665
-PROVISIONAL = ('IMU.ODR_IDLE', 'IMU.T_SETTLE', 'IMU.DEN_MODE', 'US.GUARD', 'US.FIXED_DELAY', 'US.TRIG_PULSE', 'USU.ALIVE_T', 'TOF.RATE', 'TOF.ZONE_DIR', 'TOF.INT_DELAY', 'TOF.INT_T', 'TOF.BOOT_T', 'TOF.VALID_STATUS', 'TOF.SIGMA_MAX', 'TOF.RANGE_MAX', 'TOF.RANGING_MODE', 'CAP.SWITCH_T', 'MNT.US_POSE.e_body', 'MNT.US_POSE.t_body', 'MNT.USU_POSE.e_body', 'MNT.USU_POSE.t_body', 'MNT.TOF_POSE.R_body_quat_wxyz', 'MNT.TOF_POSE.t_body', 'MNT.CANE_AXIS.shaft_body', 'MNT.CANE_AXIS.fwd_body', 'GND.LAMBDA_TOF', 'GND.RHO_WIN', 'GND.DH_CH_T', 'STILL.TH', 'STILL.WIN', 'STILL.SIG_F', 'STILL.SIG_W', 'STILL.BIAS_DRIFT', 'F2.CMP_TAU.much_factor', 'F3.SHAFT_VERTICAL', 'F3.OFFSET_Q', 'F3.OFFSET_VALID_SD', 'F3.NAV_TIMEOUT', 'VIB.CODE_LEN.max', 'VIB.SLOT.on', 'VIB.SLOT.gap', 'VIB.RISE', 'VIB.STOP', 'VIB.MIN.on', 'VIB.MIN.off', 'VIB.F1_RHYTHM.on', 'VIB.F1_RHYTHM.off_near', 'VIB.F1_RHYTHM.off_far', 'VIB.F1_RHYTHM.x_near', 'VIB.F1_RHYTHM.x_far', 'BAT.STAGES.pi_spec_off', 'BAT.STAGES.meas_off', 'BAT.STAGES.pointer_off', 'BAT.STAGES.shutdown', 'SYS.FLASH_ERASE_MAX', 'SYS.PAIR_HOLD.hold', 'SYS.PAIR_HOLD.window', 'BLE.ADV_INT.min', 'BLE.ADV_INT.max', 'BLE.NAME', 'FLT.US_NOECHO_INVALID', 'PI.T_BOOT', 'PI.T_BE', 'PWR.KEEPALIVE.period', 'PWR.KEEPALIVE.on', 'PWR.KEEPALIVE.bus_i_below', 'PTR.ENC_I2C_HZ', 'PTR.ENC_I2C_ADDR', 'PTR.ENC_POLL', 'PTR.PULSE.freq', 'PTR.PULSE.us_min', 'PTR.PULSE.us_center', 'PTR.PULSE.us_max', 'PTR.MAP.us_per_deg', 'PTR.MAP.us_at_zero', 'PTR.ENC_DIR', 'PTR.SPEED', 'PTR.SLEW', 'PTR.SLIP_SETTLE', 'BAT.DIV', 'BAT.CURVE.v_empty', 'BAT.CURVE.v_full', 'CAL.ACC_O.x', 'CAL.ACC_O.y', 'CAL.ACC_O.z', 'CAL.ACC_K.x', 'CAL.ACC_K.y', 'CAL.ACC_K.z', )
-MISSING = ('IMU.BIAS_REPRO', 'US.REVERB', 'TOF.SIGMA_FIELD', 'TOF.SUN_VALID', 'MNT.CAM_POSE', 'GND.PRIOR_WIDEN_E', 'SYS.REBOOT_FIRST', 'PI.E_BOOT', 'PI.P_IDLE', 'BAT.V_CUT', 'BAT.CONTACT', 'PTR.ENC_ZERO', 'PTR.BACKLASH', 'PTR.BACKDRIVE', )
+PROVISIONAL = ('IMU.ODR_IDLE', 'IMU.T_SETTLE', 'IMU.DEN_MODE', 'US.GUARD', 'US.FIXED_DELAY', 'US.TRIG_PULSE', 'USU.ALIVE_T', 'TOF.RATE', 'TOF.ZONE_DIR', 'TOF.INT_DELAY', 'TOF.INT_T', 'TOF.BOOT_T', 'TOF.VALID_STATUS', 'TOF.SIGMA_MAX', 'TOF.RANGE_MAX', 'TOF.RANGING_MODE', 'CAP.SWITCH_T', 'MNT.US_POSE.e_body', 'MNT.US_POSE.t_body', 'MNT.USU_POSE.e_body', 'MNT.USU_POSE.t_body', 'MNT.TOF_POSE.R_body_quat_wxyz', 'MNT.TOF_POSE.t_body', 'MNT.CANE_AXIS.shaft_body', 'MNT.CANE_AXIS.fwd_body', 'GND.LAMBDA_TOF', 'GND.RHO_WIN', 'GND.DH_CH_T', 'STILL.TH', 'STILL.WIN', 'STILL.SIG_F', 'STILL.SIG_W', 'STILL.BIAS_DRIFT', 'F2.CMP_TAU.much_factor', 'F3.SHAFT_VERTICAL', 'F3.OFFSET_Q', 'F3.OFFSET_VALID_SD', 'F3.NAV_TIMEOUT', 'VIB.CODE_LEN.max', 'VIB.SLOT.on', 'VIB.SLOT.gap', 'VIB.RISE', 'VIB.STOP', 'VIB.MIN.on', 'VIB.MIN.off', 'VIB.F1_RHYTHM.on', 'VIB.F1_RHYTHM.off_near', 'VIB.F1_RHYTHM.off_far', 'VIB.F1_RHYTHM.x_near', 'VIB.F1_RHYTHM.x_far', 'BAT.STAGES.pi_spec_off', 'BAT.STAGES.meas_off', 'BAT.STAGES.pointer_off', 'BAT.STAGES.shutdown', 'SYS.FLASH_ERASE_MAX', 'SYS.PAIR_HOLD.hold', 'SYS.PAIR_HOLD.window', 'BLE.ADV_INT.min', 'BLE.ADV_INT.max', 'BLE.NAME', 'FLT.US_NOECHO_INVALID', 'PI.T_BOOT', 'PI.T_BE', 'PWR.KEEPALIVE.period', 'PWR.KEEPALIVE.on', 'PWR.KEEPALIVE.bus_i_below', 'PTR.ENC_POLL', 'PTR.FB_AVG_N', 'PTR.FB_SETTLE', 'PTR.FB_VALID.raw_min', 'PTR.FB_VALID.raw_max', 'PTR.PULSE.freq', 'PTR.PULSE.us_min', 'PTR.PULSE.us_center', 'PTR.PULSE.us_max', 'PTR.MAP.us_per_deg', 'PTR.MAP.us_at_zero', 'PTR.ENC_DIR', 'PTR.SPEED', 'PTR.SLEW', 'PTR.SLIP_SETTLE', 'BAT.DIV', 'BAT.CURVE.v_empty', 'BAT.CURVE.v_full', 'CAL.ACC_O.x', 'CAL.ACC_O.y', 'CAL.ACC_O.z', 'CAL.ACC_K.x', 'CAL.ACC_K.y', 'CAL.ACC_K.z', )
+MISSING = ('IMU.BIAS_REPRO', 'US.REVERB', 'TOF.SIGMA_FIELD', 'TOF.SUN_VALID', 'MNT.CAM_POSE', 'GND.PRIOR_WIDEN_E', 'SYS.REBOOT_FIRST', 'PI.E_BOOT', 'PI.P_IDLE', 'BAT.V_CUT', 'BAT.CONTACT', 'PTR.ENC_ZERO', 'PTR.FB_GAIN', 'PTR.BACKLASH', 'PTR.BACKDRIVE', )
 
 
 @dataclass(frozen=True)
@@ -153,8 +153,8 @@ class Params:
     USU_ALIGN_MAX_US: int = 10000
     USU_SIGMA_R: float = 0.05
     USU_SIGMA_R_SI: float = 0.05
-    USU_PINS_TRIG: str = 'GP28'
-    USU_PINS_TRIG_GPIO: int = 28
+    USU_PINS_TRIG: str = 'GP4'
+    USU_PINS_TRIG_GPIO: int = 4
     USU_PINS_ECHO: str = 'GP9'
     USU_PINS_ECHO_GPIO: int = 9
     TOF_RATE: int = 15
@@ -717,24 +717,25 @@ class Params:
     BAT_CAP: int = 18
     BAT_V_CUT_MISSING: bool = True
     BAT_CONTACT_MISSING: bool = True
-    PTR_MECH: str = 'MG996R 서보 + 출력축 절대 자기 엔코더, 동작 범위 180°(±90°)'
+    PTR_MECH: str = 'MG996R 서보 + 서보 내부 퍼텐쇼미터 피드백(출력축, GP28 ADC), 동작 범위 180°(±90°)'
     PTR_PINS_PWM: str = 'GP12'
     PTR_PINS_PWM_GPIO: int = 12
-    PTR_PINS_ENC_BUS: str = 'I2C0'
-    PTR_PINS_ENC_BUS_INST: int = 0
-    PTR_PINS_ENC_SDA: str = 'GP4'
-    PTR_PINS_ENC_SDA_GPIO: int = 4
-    PTR_PINS_ENC_SCL: str = 'GP5'
-    PTR_PINS_ENC_SCL_GPIO: int = 5
-    PTR_ENC_I2C_HZ: int = 400000
-    PTR_ENC_I2C_HZ_SI: float = 400000.0
-    PTR_ENC_I2C_HZ_PROVISIONAL: bool = True
-    PTR_ENC_I2C_ADDR: int = 54
-    PTR_ENC_I2C_ADDR_PROVISIONAL: bool = True
+    PTR_PINS_FB_ADC: str = 'GP28'
+    PTR_PINS_FB_ADC_GPIO: int = 28
     PTR_ENC_POLL: int = 2
     PTR_ENC_POLL_SI: float = 0.002
     PTR_ENC_POLL_US: int = 2000
     PTR_ENC_POLL_PROVISIONAL: bool = True
+    PTR_FB_AVG_N: int = 8
+    PTR_FB_AVG_N_PROVISIONAL: bool = True
+    PTR_FB_SETTLE: int = 50
+    PTR_FB_SETTLE_SI: float = 0.05
+    PTR_FB_SETTLE_US: int = 50000
+    PTR_FB_SETTLE_PROVISIONAL: bool = True
+    PTR_FB_VALID_RAW_MIN: int = 64
+    PTR_FB_VALID_RAW_MIN_PROVISIONAL: bool = True
+    PTR_FB_VALID_RAW_MAX: int = 4031
+    PTR_FB_VALID_RAW_MAX_PROVISIONAL: bool = True
     PTR_RANGE_MIN: int = -90
     PTR_RANGE_MIN_SI: float = -1.5707963267948966
     PTR_RANGE_MAX: int = 90
@@ -754,6 +755,7 @@ class Params:
     PTR_MAP_US_AT_ZERO_US: int = 1500
     PTR_MAP_US_AT_ZERO_PROVISIONAL: bool = True
     PTR_ENC_ZERO_MISSING: bool = True
+    PTR_FB_GAIN_MISSING: bool = True
     PTR_ENC_DIR: int = 1
     PTR_ENC_DIR_PROVISIONAL: bool = True
     PTR_ENC_BITS: int = 12

@@ -34,6 +34,8 @@ static uint8_t s_pspan_open;   /* 서보 구간 */
 static uint16_t s_pspan_id;
 static uint64_t s_pspan_on;
 static uint8_t s_pdefer;       /* 지난 바퀴의 보류 상태(EVT 14) */
+static uint8_t s_pwait, s_pwait_neutral;   /* 서보 전원을 다시 켠 뒤 피드백을 기다리는 명령(ptr_drv_ready) */
+static float s_pwait_deg;
 static out_arb_ptr_stats_t s_pst;
 
 void out_arb_init(void) {
@@ -46,12 +48,13 @@ void out_arb_init(void) {
     s_plast_have = 0;
     s_pspan_open = 0;
     s_pdefer = 0;
+    s_pwait = 0;
     s_pst = (out_arb_ptr_stats_t){0};
 }
 
 int out_arb_ptr_init(uint64_t now) {
     int ok = ptr_drv_init(now);
-    if (ptr_drv_state() == PM_FAULT) fault_raise(FAULT_POINTER, now);   /* 엔코더 없음·자석 없음(§6.4 부팅) */
+    if (ptr_drv_state() == PM_FAULT) fault_raise(FAULT_POINTER, now);   /* 피드백 범위 밖(§6.4 부팅) */
     return ok;
 }
 
@@ -80,8 +83,8 @@ void out_arb_ptr_stats(out_arb_ptr_stats_t *out) {
     out->enc_err = d.enc_err;
     out->enc_ok = d.enc_ok;
     out->enc_why = d.why;
-    out->enc_status = d.status;
-    out->enc_bus_clear = d.bus_clear;
+    out->enc_raw = d.raw;
+    out->ptr_power = d.power;
     out->enc_boot_tries = d.boot_tries;
     out->ptr_state = (uint8_t)ptr_drv_state();
     out->enc_deg = ptr_drv_angle() / RAD_PER_DEG;
@@ -157,6 +160,13 @@ static void ptr_close(uint64_t now) {
 }
 
 static void ptr_exec(float deg, uint8_t neutral, uint64_t now) {
+    if (!ptr_drv_ready()) {   /* 서보 전원을 막 켰다(I17 보류가 풀림): 피드백이 설 때까지 이 명령을 든다(ptr_step이 낸다) */
+        s_pwait = 1;
+        s_pwait_deg = deg;
+        s_pwait_neutral = neutral;
+        return;
+    }
+    s_pwait = 0;
     s_plast_deg = deg;
     s_plast_neutral = neutral;
     s_plast_have = 1;
@@ -190,6 +200,7 @@ void out_arb_tick(uint64_t t_tick, uint64_t now) {
         ptr_drv_stop(now);
         ptr_close(now);
     }
+    ptr_drv_power(!defer, now);   /* I17: 쉬는 동안에도 켜 둔 서보 전원(피드백, 안 (나))을 보류 동안 끊는다 */
     float th;
     uint8_t nt;
     if (s_preq) {
@@ -206,8 +217,10 @@ static void ptr_step(uint64_t now) {
         ptr_drv_stop(now);
         ptr_close(now);
     }
+    ptr_drv_power(!defer, now);
     ptr_ev_t ev;
     ptr_drv_poll(now, &ev);
+    if (s_pwait && !defer && ptr_drv_ready()) ptr_exec(s_pwait_deg, s_pwait_neutral, now);   /* 피드백이 섰다 */
     if (ev.done || ev.stalled || (ev.enc_fault && ev.was_active)) ptr_close(now);
     if (ev.stalled) s_pst.ptr_stall++;
     if (ev.enc_fault) s_pst.ptr_enc_fault++;

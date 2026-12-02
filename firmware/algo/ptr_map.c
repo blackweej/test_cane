@@ -9,7 +9,6 @@
 /* 단위 정의 */
 #define US_PER_S 1000000.0f
 #define DEG_PER_RAD (180.0f / MX_PI)
-#define ENC_COUNTS (1u << P_PTR_ENC_BITS)
 
 /* 예상 구동 속도: 속도 제한(PTR.SLEW)이 더 느리면 그것으로 [해석] */
 #define PTR_V (P_PTR_SLEW_SI < P_PTR_SPEED_SI ? P_PTR_SLEW_SI : P_PTR_SPEED_SI)
@@ -40,10 +39,9 @@ uint16_t pm_pulse_us(const pm_map_t *m, float theta_rad, float corr_us) {
     return (uint16_t)(us + 0.5f);   /* 양수: 가장 가까운 정수 */
 }
 
-float pm_raw_angle(uint16_t raw) { return (float)(raw & (ENC_COUNTS - 1u)) * (MX_TWO_PI / (float)ENC_COUNTS); }
-
-float pm_enc_angle(uint16_t raw, float zero_rad) {
-    return mx_wrap_pi((float)P_PTR_ENC_DIR * pm_raw_angle(raw) - zero_rad);   /* θ_enc = wrap180(dir·원값각 − 영점) */
+float pm_enc_angle(uint16_t raw, float zero_counts, float gain_rad) {
+    /* (식 6-11) θ_enc = wrap180(PTR.ENC_DIR · PTR.FB_GAIN · (원값 − PTR.ENC_ZERO)) */
+    return mx_wrap_pi((float)P_PTR_ENC_DIR * gain_rad * ((float)raw - zero_counts));
 }
 
 void pm_init(pm_t *p, const pm_map_t *map) {
@@ -125,6 +123,9 @@ static void cut(pm_t *p, float enc, uint8_t state) {
     p->have_rest = 1;
 }
 
+/* 쉬는 동안: 펄스 없음, 서보 전원 켬(피드백 판독, 2026-12-02 사용자 결정 안 (나)) */
+static void rest_out(pm_out_t *o) { o->power = 1; }
+
 static void stall(pm_t *p, float enc, pm_out_t *o) {
     cut(p, enc, PM_STALLED);   /* 펄스·전원을 즉시 끊는다(o->pulse_on = 0, o->power = 0) */
     p->n_stall++;
@@ -193,14 +194,16 @@ void pm_step(pm_t *p, uint64_t now, float enc, pm_out_t *o) {
             step_moving(p, now, enc, o);
             return;
         case PM_HOLD:
-            if (now >= p->t_hold_end) {   /* 도착 확인 뒤 PTR.HOLD_PULSE: 펄스·전원을 끊는다 */
+            if (now >= p->t_hold_end) {   /* 도착 확인 뒤 PTR.HOLD_PULSE: 펄스를 끊는다(전원은 쉬는 동안도 켬) */
                 cut(p, enc, PM_IDLE);
                 o->done = 1;
+                rest_out(o);
                 return;
             }
             corr_angle_pulse(p, p->target, o);
             return;
         case PM_IDLE:
+            rest_out(o);
             if (p->have_rest && absf(mx_wrap_pi(enc - p->rest)) > P_PTR_HOLD_SLIP_SI) {   /* 밀림 */
                 p->state = PM_SLIP_WAIT;
                 p->slip_ref = enc;
@@ -208,6 +211,7 @@ void pm_step(pm_t *p, uint64_t now, float enc, pm_out_t *o) {
             }
             return;
         case PM_SLIP_WAIT:
+            rest_out(o);
             if (absf(mx_wrap_pi(enc - p->rest)) <= P_PTR_HOLD_SLIP_SI) {   /* 제자리로 돌아왔다 */
                 p->state = PM_IDLE;
                 return;

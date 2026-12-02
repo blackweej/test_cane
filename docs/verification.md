@@ -77,7 +77,7 @@ python -m s1.capture --port COM5 --purpose ptr --purpose ble --scene indoor --po
 | T1-1.5 | IMU 포화 | 보고: 정지 벤치면 0 | 풀스케일 설정 | R1 | 로그 도구 |
 | T1-1.6 | 초음파 초기화 | S1INIT us=1 | us_seq PIO 적재 | S1 기동 2단계 | 로그 도구 |
 | T1-1.7 | 아래 초음파 응답 | no_response 0 | GP10, 전원 GP22 | S1 기동 | 로그 도구 |
-| T1-1.8 | 위 초음파 응답 | no_response 0 | GP28·GP9, 전원 GP22 | S1 기동 | 로그 도구 |
+| T1-1.8 | 위 초음파 응답 | no_response 0 | GP4(v23, 전에는 GP28)·GP9, 전원 GP22 | S1 기동 | 로그 도구 |
 | T1-1.9 | 위 초음파 무에코 유지 | 보고: fall_timeout이 0에 가깝다 | `USU.NOECHO_HOLD`보다 오래 붙잡음 | M11 | 로그 도구 |
 | T1-1.10 | 거리 | 보고: 줄자·장면 기준과 비슷 | `US.SCALE_ERR`, 빔 축·표적 법선 | S1 기동 | 로그 도구 |
 | T1-1.11 | ToF 초기화 | S1INIT tof=1, tof_st=0 | 주소·풀업·전원, ULD 내려받기 | S1 기동 3단계 | 로그 도구 |
@@ -91,7 +91,7 @@ python -m s1.capture --port COM5 --purpose ptr --purpose ble --scene indoor --po
 | T1-1.19 | 초음파 특성 | 벽 0.5–4 m 각 200회(`US.SIGMA_R`·`US.RANGE`·`US.SCALE_ERR`), 고정 지연(`US.FIXED_DELAY`), 좁은 방·복도 10분 잔향 < 0.1 %(`US.REVERB`·`US.GUARD`), 상승 지연(`USU.ALIVE_T`). 위 무에코 유지 1000회는 아두이노로 끝남(2026-11-11), Pico 배선은 T1-1.9 | 모듈 개체차, 배선 | M11 | 측정 |
 | T1-1.20 | 카메라·어댑터 | 시험 촬영 1회: A1·A2는 위, B는 아래 카메라, 노출·이득 출력 | 어댑터 I²C 버스, 포트 | f2real 0단계 | `pi/bench/shoot.py`, 지금 |
 | T1-1.21 | F2 카메라 지그 자료 | 손 촬영, 지그 보정(기저선 ↔ 줄자, RMS, 중력), 지그 정지 촬영 + `truth.yaml` | 지그 고정, 보정 | f2real 단계 A·0′·2·B | `docs/f2real_measure.md`, 지금. 정확도는 T3-2.12 |
-| T1-1.22 | 액추에이터·입력 단품 | 진동 GP27 켜짐·꺼짐, 버튼 GP6 극성, 서보 펄스·엔코더 읽힘, Pi 전원 스위치 | 배선, 게이트 풀다운 | S1 기동 §1 | 세션 1(진동·버튼), 2(서보·엔코더), 3(Pi) |
+| T1-1.22 | 액추에이터·입력 단품 | 진동 GP27 켜짐·꺼짐, 버튼 GP6 극성, 서보 펄스·피드백 읽힘(GP28 ADC, v23), Pi 전원 스위치 | 배선, 게이트 풀다운 | S1 기동 §1 | 세션 1(진동·버튼), 2(서보·엔코더), 3(Pi) |
 
 ### 층 2 시각·순서
 
@@ -157,7 +157,7 @@ python -m s1.report --manifest ../data/s1/manifest.json --out ../results/s1/repo
 | 번호 | 확인 | 기준 | 실패하면 볼 곳 | 옛 번호 | 도구·시점 |
 | --- | --- | --- | --- | --- | --- |
 | T2-0.1 | 장착 자세 | `MNT.US_POSE`·`MNT.TOF_POSE` 도면 + 평지 보정, `MNT.USU_POSE` 도면 + 벤치 장착 보정, `MNT.CANE_AXIS` 기구 도면 | 브래킷 각도 | registry how | 측정, 지팡이 조립 뒤 |
-| T2-0.2 | 포인터 정면 영점 | `PTR.ENC_ZERO` 조립 뒤 정면 지그 | 엔코더 자석 위치 | registry how | 측정, 세션 2 |
+| T2-0.2 | 포인터 정면 영점 | `PTR.ENC_ZERO`·`PTR.FB_GAIN` 조립 뒤 정면 지그(정면·±90° ADC 원값) | 포인터를 서보 혼에 끼운 각 | registry how | 측정, 세션 2 |
 | T2-0.3 | IMU 재부착 | 3회 재부착 잔차(`IMU.ACC_RESID`) | 고정 방식 | M4 | 측정 |
 | T2-0.4 | 시착 실측 | `MNT.D_PIVOT`·`MNT.USER`(지팡이 140 cm·사용자 172 cm 기준, 명세 §13 #23) | 기하 가정 | registry how | 측정 |
 

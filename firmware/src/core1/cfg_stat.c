@@ -118,8 +118,8 @@ static struct {
 
 void stat_init_emit(uint64_t now_us) {
     char s[TEXT_MAX + 1];
-    /* ptr = 구동할 수 있다(영점이 없으면 늘 0). enc = 엔코더가 지금 읽힌다(자석 감지 포함), enc_why = 마지막 실패 사유
-     * (PTR_WHY_*: 1 주소 무응답, 2 시간 초과, 3 읽기 실패, 4 자석 없음). 포트가 열릴 때 다시 내므로 그때의 값이다 */
+    /* ptr = 구동할 수 있다(영점이 없으면 늘 0). enc = 서보 피드백(GP28 ADC)이 지금 PTR.FB_VALID 안, enc_why = 마지막 실패 사유
+     * (PTR_WHY_*: 1 원값이 낮음(선 끊김·서보 전원 없음), 2 높음(포화·단락)). 포트가 열릴 때 다시 내므로 그때의 값이다 */
     out_arb_ptr_stats_t pt;
     out_arb_ptr_stats(&pt);
     int n = snprintf(s, sizeof s, "S1INIT imu=%d whoami=0x%02lx tof=%d tof_st=%lu us=%d ptr=%d ble=%d enc=%u enc_why=%u",
@@ -225,12 +225,12 @@ void stat_tick(uint64_t now_us) {
                  (unsigned long)pt.ptr_stall, (unsigned long)pt.ptr_enc_fault, (unsigned long)(pt.ptr_on_us / US_PER_MS_U),
                  (unsigned long)c0->act_end_ignored);
     text(now_us, s, n);
-    /* 엔코더 진단(T1-1.22): 줄 f가 255 B에 가까워 따로. 값은 모두 정수(host/s1 STAT_RE). enc_st = STATUS 바이트(10진),
-     * enc_d10 = 지금 엔코더각 0.1°(영점이 없으면 원값각), ptr_st = PTR 레코드 상태 */
+    /* 피드백 진단(T1-1.22): 줄 f가 255 B에 가까워 따로. 값은 모두 정수(host/s1 STAT_RE). enc_raw = ADC 평균 원값(범위 밖이어도),
+     * enc_d10 = 지금 피드백각 0.1°(영점이 없으면 0), ptr_st = PTR 레코드 상태, ptr_pwr = 서보 전원(GP8) */
     n = snprintf(s, sizeof s,
-                 "S1STAT i enc_ok=%u enc_why=%u enc_st=%u enc_err=%lu enc_clr=%u enc_try=%u ptr_st=%u enc_d10=%ld",
-                 pt.enc_ok, pt.enc_why, pt.enc_status, (unsigned long)pt.enc_err, pt.enc_bus_clear, pt.enc_boot_tries,
-                 pt.ptr_state, (long)(pt.enc_deg * 10.0f));
+                 "S1STAT i enc_ok=%u enc_why=%u enc_raw=%u enc_err=%lu enc_try=%u ptr_st=%u ptr_pwr=%u enc_d10=%ld",
+                 pt.enc_ok, pt.enc_why, pt.enc_raw, (unsigned long)pt.enc_err, pt.enc_boot_tries, pt.ptr_state,
+                 pt.ptr_power, (long)(pt.enc_deg * 10.0f));
     text(now_us, s, n);
     /* 일곱째 줄(세션 3): Pi 전원·UART·F2 측정(T1-1.22 Pi, T1-3.3·3.4, T1-4.10–4.12) */
     pi_power_stats_t pp;

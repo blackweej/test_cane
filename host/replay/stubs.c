@@ -133,6 +133,14 @@ int ptr_drv_stop(uint64_t now) {
     return was;
 }
 
+/* 서보 전원(I17)·피드백 대기: 재생의 서보 ACT는 비교하지 않으므로 대기 없이 바로 낸다(실기는 PTR.FB_SETTLE 뒤) */
+void ptr_drv_power(int allow, uint64_t now) {
+    (void)now;
+    if (!allow) s_pactive = 0;
+}
+
+int ptr_drv_ready(void) { return 1; }
+
 void ptr_drv_poll(uint64_t now, ptr_ev_t *ev) {
     (void)now;
     memset(ev, 0, sizeof *ev);

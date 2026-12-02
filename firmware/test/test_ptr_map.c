@@ -86,7 +86,8 @@ static run_t run(pm_t *p, servo_t *s, uint64_t *now, uint64_t dur) {
             r.done += o.done;
             r.stalled += o.stalled;
             r.t_end = *now;
-            CHECK(!o.pulse_on && !o.power);   /* 끝·걸림이면 펄스와 서보 전원을 같이 끊는다 */
+            CHECK(!o.pulse_on);                 /* 끝·걸림이면 펄스를 끊는다 */
+            CHECK(o.power == (o.done ? 1 : 0));   /* 서보 전원은 걸림에서만 끊고, 끝나면 켜 둔다(피드백 판독, 안 (나)) */
         }
         if (o.resend) break;
     }
@@ -106,10 +107,13 @@ static void test_map_and_encoder(void) {
               (int)lround(P_PTR_MAP_US_AT_ZERO + 90.0 * P_PTR_MAP_US_PER_DEG)) <= 1);
     CHECK(pm_pulse_us(&m, (float)(170.0 * D2R), 0.0f) == (uint16_t)P_PTR_PULSE_US_MAX);    /* 범위로 자름 */
     CHECK(pm_pulse_us(&m, (float)(-170.0 * D2R), 0.0f) == (uint16_t)P_PTR_PULSE_US_MIN);
-    uint16_t half = (uint16_t)(1u << (P_PTR_ENC_BITS - 1));
-    CHECK(fabs(pm_enc_angle(half, (float)(P_PTR_ENC_DIR * 180.0 * D2R))) < 1e-5);           /* 원값 180° − 영점 180° */
-    CHECK(fabs(pm_raw_angle((uint16_t)((1u << P_PTR_ENC_BITS) - 1u)) / D2R - (360.0 - 360.0 / (1 << P_PTR_ENC_BITS))) < 1e-3);
-    CHECK(fabs(pm_enc_angle(0, (float)(10.0 * D2R)) / D2R + 10.0) < 1e-4);                   /* wrap180 */
+    /* 피드백 ADC: 영점 2000 계수, 이득 0.1 °/계수(합성값) */
+    const float gain = (float)(0.1 * D2R);
+    CHECK(fabs(pm_enc_angle(2000, 2000.0f, gain)) < 1e-6);                                          /* 영점 = 0° */
+    CHECK(fabs(pm_enc_angle(2900, 2000.0f, gain) / D2R - P_PTR_ENC_DIR * 90.0) < 1e-3);             /* +900 계수 = dir·90° */
+    CHECK(fabs(pm_enc_angle(1100, 2000.0f, gain) / D2R + P_PTR_ENC_DIR * 90.0) < 1e-3);             /* −900 계수 = −dir·90° */
+    CHECK(fabs(pm_enc_angle(0, 0.0f, (float)(0.1 * D2R)) / D2R) < 1e-6);
+    CHECK(fabs(fabs(pm_enc_angle(3900, 2000.0f, gain) / D2R) - 170.0) < 1e-3);                     /* 190° → wrap180 */
 }
 
 static void test_arrive(void) {
@@ -246,7 +250,7 @@ static void test_abort(void) {
     CHECK(pm_abort(&p, (float)(s.ang * D2R)) == 1);   /* I17 보류 시작: 구동 중이면 1 */
     pm_out_t o;
     pm_step(&p, now + MS, (float)(s.ang * D2R), &o);
-    CHECK(!o.pulse_on && !o.power && p.state == PM_IDLE);
+    CHECK(!o.pulse_on && o.power && p.state == PM_IDLE);   /* 쉬는 동안: 펄스 없음, 전원 켬(I17 전원 끊기는 ptr_drv 몫) */
     CHECK(pm_abort(&p, 0.0f) == 0);
     CHECK(pm_fault(&p) == 0 && p.state == PM_FAULT && pm_start(&p, now, 0.0f, 0.0f) == 0);
 }

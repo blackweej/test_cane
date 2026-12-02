@@ -1,8 +1,9 @@
-/* 포인터 구동 판정 (명세 §6.4 "포인터 구동부 — MG996R 서보 + 자기 엔코더", 식 6-11). 순수 C11(규칙 13), now를 인자로.
- * 코어1 ptr_drv(out_arb만 부른다, I9)가 엔코더 판독마다 부르고, 돌려준 펄스·서보 전원을 하드웨어에 옮긴다.
+/* 포인터 구동 판정 (명세 §6.4 "포인터 구동부 — MG996R 서보 + 피드백", 식 6-11). 순수 C11(규칙 13), now를 인자로.
+ * 코어1 ptr_drv(out_arb만 부른다, I9)가 피드백 판독마다 부르고, 돌려준 펄스·서보 전원을 하드웨어에 옮긴다.
+ * 피드백 = 서보 퍼텐쇼미터 와이퍼의 ADC 원값(2026-12-02 사용자 결정, registry v23). 이름은 '엔코더'를 유지한다.
  *
  *   (식 6-11) 펄스 = PTR.MAP.us_at_zero + PTR.MAP.us_per_deg · θ_cmd   (PTR.PULSE 범위로 자름)
- *             θ_enc = wrap180( PTR.ENC_DIR · 엔코더각 − PTR.ENC_ZERO )
+ *             θ_enc = wrap180( PTR.ENC_DIR · PTR.FB_GAIN · (원값 − PTR.ENC_ZERO) )     (원값·영점은 ADC 계수)
  *             서보가 멈춘 뒤 e = θ_cmd − θ_enc, |e| > PTR.ARRIVE_TOL이면 펄스 += us_per_deg · e (최대 PTR.CORR_MAX회)
  *             도착 확인 뒤 PTR.HOLD_PULSE 동안 펄스를 유지하고 끊는다
  *
@@ -18,9 +19,11 @@
  *           한 창을 기다린 뒤에만 본다(창이 바뀐 펄스 앞의 표본에서 시작해, 서보가 반응할 시간을 준다).
  *   멈춤    [해석] 경사가 끝나고(또는 보정 펄스를 바꾸고) window가 지난 뒤, 지난 window 동안 엔코더 변화 < min_progress.
  *   도착    멈춤에서 |e| ≤ PTR.ARRIVE_TOL. 보정을 PTR.CORR_MAX회 다 써도 밖이면 PTR.MAP이 틀린 것으로 표시하고 도착처럼 끝낸다.
- *   유지    PTR.HOLD_PULSE 뒤 펄스·서보 전원을 끊고 끝(ACT_END). 예상 끝(pm_start 반환) = 타임아웃 + HOLD_PULSE라
+ *   유지    PTR.HOLD_PULSE 뒤 펄스를 끊고 끝(ACT_END).
+ *           서보 전원은 걸림·고장에서만 끈다(쉬는 동안 피드백을 읽어야 한다, 2026-12-02 사용자 결정 안 (나)).
+ *           I17 보류의 전원 끊기는 ptr_drv(out_arb가 부른다)가 이 출력 위에 얹는다. 예상 끝(pm_start 반환) = 타임아웃 + HOLD_PULSE라
  *           실제 끝은 예상 끝을 넘지 않는다(ACT_END는 구간을 줄이기만 한다, algo/act_span.c).
- * 쉬는 동안(펄스 없음)
+ * 쉬는 동안(펄스 없음, 서보 전원 켬)
  *   밀림    [해석] 펄스를 끊은 순간의 엔코더 각(쉼 자리)에서 PTR.HOLD_SLIP 넘게 벗어나면 밀림. 명세는 θ_cmd를 기준으로 적었지만,
  *           보정을 다 쓰고 끝난 경우 쉼 자리가 θ_cmd에서 HOLD_SLIP보다 멀 수 있어 그러면 끝없이 다시 보낸다.
  *           엔코더가 PTR.SLIP_SETTLE 동안 min_progress 안에서 멈출 때까지(손가락을 뗄 때까지) 기다린 뒤 목표로 다시 보낸다.
@@ -66,7 +69,7 @@ typedef struct {
 typedef struct {
     uint8_t pulse_on;      /* 펄스를 낸다(0이면 끊는다) */
     uint16_t pulse_us;     /* 낼 펄스 폭 [µs] */
-    uint8_t power;         /* 서보 전원(GP8) */
+    uint8_t power;         /* 서보 전원(GP8): 걸림·고장이 아니면 1(쉬는 동안도, 피드백 판독) */
     uint8_t done;          /* 이번 판독에서 구동이 끝났다: ACT_END(now) */
     uint8_t stalled;       /* 이번 판독에서 걸림: 펄스·전원 즉시 끊음, ACT_END(now), FAULT 0x0B */
     uint8_t resend;        /* 밀림이 가라앉았다: 호출자가 pm_start(target)로 다시 보낸다 */
@@ -82,7 +85,7 @@ uint64_t pm_start(pm_t *p, uint64_t now, float target, float enc);
 uint64_t pm_expect_end(uint64_t now, float target, float enc);
 /* 판독 하나. 구동 중(MOVING·HOLD)이면 PTR.ENC_POLL마다, 아니면 20 ms 틱마다 */
 void pm_step(pm_t *p, uint64_t now, float enc, pm_out_t *o);
-/* 즉시 멈춤(I17 보류 시작): 펄스·전원 끊고 쉼. 구동 중이었으면 1(호출자가 ACT_END) */
+/* 즉시 멈춤(I17 보류 시작): 펄스를 끊고 쉼(전원은 호출자가 끊는다). 구동 중이었으면 1(호출자가 ACT_END) */
 int pm_abort(pm_t *p, float enc);
 /* 엔코더 고장(자석 없음, 판독 실패): 펄스·전원 끊고 PM_FAULT. 구동 중이었으면 1 */
 int pm_fault(pm_t *p);
@@ -90,9 +93,8 @@ int pm_active(const pm_t *p);   /* MOVING 또는 HOLD */
 
 /* (식 6-11) 펄스 [µs] = us_at_zero + us_per_deg·θ[°] + corr_us, PTR.PULSE 범위로 자른다 */
 uint16_t pm_pulse_us(const pm_map_t *m, float theta_rad, float corr_us);
-/* θ_enc [rad] = wrap180(PTR.ENC_DIR·원값각 − zero), raw = 엔코더 원값(PTR.ENC_BITS 비트) */
-float pm_enc_angle(uint16_t raw, float zero_rad);
-/* 엔코더 원값 → 각 [rad, 0–2π) (영점 없이, 로그·영점 측정용) */
-float pm_raw_angle(uint16_t raw);
+/* θ_enc [rad] = wrap180(PTR.ENC_DIR · gain · (raw − zero)). raw·zero = 피드백 ADC 원값(PTR.ENC_BITS 비트, PTR.ENC_ZERO),
+ * gain = PTR.FB_GAIN [rad/계수]. 영점·이득이 null이면(규칙 3) 호출자가 부르지 않고 원값만 남긴다 */
+float pm_enc_angle(uint16_t raw, float zero_counts, float gain_rad);
 
 #endif

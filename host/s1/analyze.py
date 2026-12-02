@@ -347,6 +347,11 @@ def _stat(texts: list[tuple[int, str]]) -> tuple[dict, dict, list[dict]]:
 
 PTR_IDLE, PTR_MOVING, PTR_HOLD, PTR_STALLED, PTR_SLIP_WAIT, PTR_FAULT, PTR_NO_ZERO = range(7)   # ptr_map·ptr_drv
 PTR_DRIVING = (PTR_MOVING, PTR_HOLD)
+# 서보 전원을 끊어야 하는 상태(걸림·피드백 고장). 영점·이득이 null인 펌웨어(ptr_drv NO_ZERO)는 피드백을 잃어도(상태 5)
+# 전원을 켜 둔 채 다시 읽으므로 고장을 넣지 않는다. 기록은 레지스트리 SHA가 같은 펌웨어라야 하므로(s1.capture) Params로 가른다.
+# getattr: 값이 채워지면 _MISSING 속성이 사라진다
+_PTR_NO_ZERO_FW = getattr(P, "PTR_ENC_ZERO_MISSING", False) or getattr(P, "PTR_FB_GAIN_MISSING", False)
+PTR_POWER_OFF = (PTR_STALLED,) if _PTR_NO_ZERO_FW else (PTR_STALLED, PTR_FAULT)
 ACT_SERVO = 2
 EVT_SRC_MODE, EVT_SRC_FAULT, EVT_SRC_F3_PTR = 1, 15, 16   # 명세 §10.2, §13 #53 ③
 MODE_WALK = 2
@@ -364,13 +369,15 @@ def _wrap180(d: float) -> float:
 
 def _ptr_moves(ptr: list[tuple]) -> tuple[list[dict], list[dict], list[dict], list[dict]]:
     """PTR (t, 명령각 °, 펄스 µs, 엔코더각 °, 상태, 전원) 열 → 구동, 걸림, 밀림, 상태·전원 불일치.
+    불일치 = 구동 밖의 펄스, 또는 걸림·고장의 서보 전원. 쉬는 동안의 전원은 피드백 판독이라 정상이다
+    (registry v23 안 (나), 2026-12-02. 옛 펌웨어는 쉬는 동안 전원을 끄므로 이 규칙에도 맞는다).
     구동 = MOVING·HOLD가 이어진 구간. 경사 속도는 구간 첫 MOVING부터 명령각이 처음 멈추는 곳까지의 이웃 레코드 사이.
     도착 오차 = 마지막 HOLD 레코드의 |wrap180(명령 − 엔코더)|(HOLD 없이 끝나면 None: 새 명령·보류·걸림으로 멈춤)."""
     moves, stalls, slips, viol = [], [], [], []
     i, n = 0, len(ptr)
     while i < n:
         t, cmd, pulse, enc, st, pw = ptr[i]
-        if st not in PTR_DRIVING and (pw or pulse):
+        if (st not in PTR_DRIVING and pulse) or (st in PTR_POWER_OFF and pw):
             viol.append({"t_s": t / US_PER_S, "state": st, "power": pw, "pulse_us": pulse})
         if st == PTR_STALLED and (i == 0 or ptr[i - 1][4] != PTR_STALLED):
             stalls.append({"t_s": t / US_PER_S, "power": pw, "pulse_us": pulse})

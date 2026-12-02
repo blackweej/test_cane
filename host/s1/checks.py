@@ -561,7 +561,7 @@ def _ptr_power_slew(c, b, s):
     unpow = [m for m in mv if m["unpowered"]]
     v = (f"구동 {len(mv)}번, 경사 최대 {top:.1f} °/s(PTR.SLEW {P.PTR_SLEW} °/s)" if top is not None
          else f"구동 {len(mv)}번, 경사 표본 없음")
-    v += f", 쉬는 중 전원·펄스 {len(viol)}, 구동 중 전원 꺼짐 {len(unpow)}"
+    v += f", 쉬는 중 펄스·걸림 중 전원 {len(viol)}, 구동 중 전원 꺼짐 {len(unpow)}"
     bad = over or viol or unpow
     if bad:
         v += "; " + ", ".join([f"{_t(m['t0_s'])} {m['slew_max_dps']:.0f} °/s" for m in over[:SHOW_MAX]]
@@ -738,7 +738,8 @@ S3_T1_ITEMS: list[Item] = [
 
 S2_T1_ITEMS: list[Item] = [
     Item("T1-4.2", "포인터 전원·속도", JUDGE,
-         "구동 중에만 서보 전원(GP8)·펄스, 명령각 경사 ≤ PTR.SLEW(로그의 명령 쪽. GP8 실제 전압은 측정)",
+         "펄스는 구동 중에만, 서보 전원(GP8)은 걸림·고장에서 꺼짐(쉬는 동안은 피드백용으로 켬, registry v23), "
+         "명령각 경사 ≤ PTR.SLEW(로그의 명령 쪽. GP8 실제 전압은 측정)",
          "ptr_drv hw_out, ptr_map 경사(PTR.SLEW)", "S4", _ptr_power_slew, applies=_has("ptr", "ptr_stall", "ptr_slip",
                                                                                    "ptr_behind"), short_ok=True),
     Item("T1-4.3", "포인터 도착", JUDGE, "HOLD까지 간 구동마다 엔코더 기준 |명령 − 엔코더| ≤ PTR.ARRIVE_TOL",

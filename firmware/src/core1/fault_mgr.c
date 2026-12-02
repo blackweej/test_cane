@@ -4,7 +4,7 @@
 #include "ble_svc.h"
 #include "log_frame.h"
 #include "out_arb.h"
-#include "params.h"   /* P_PTR_ENC_ZERO_MISSING. 빠지면 #ifdef가 말없이 거짓이 된다 */
+#include "params.h"   /* P_PTR_ENC_ZERO_MISSING·P_PTR_FB_GAIN_MISSING. 빠지면 #if defined가 말없이 거짓이 된다 */
 #include "rec.h"
 #include "still.h"
 
@@ -41,8 +41,8 @@ int fault_active(uint8_t code) { return code < FLT_CODES && s_active[code]; }
 void fault_mgr_init(uint64_t now) {
     for (int i = 0; i < FLT_CODES; i++) s_active[i] = 0;
     if (still_th_missing()) fault_raise(FAULT_PARAM_MISSING, now);   /* STILL.TH null: 정지 판정 없이 COLD 유지(규칙 3) */
-#ifdef P_PTR_ENC_ZERO_MISSING
-    fault_raise(FAULT_PARAM_MISSING, now);   /* PTR.ENC_ZERO null: 포인터를 구동하지 않는다(ptr_drv NO_ZERO, 규칙 3) */
+#if defined(P_PTR_ENC_ZERO_MISSING) || defined(P_PTR_FB_GAIN_MISSING)
+    fault_raise(FAULT_PARAM_MISSING, now);   /* PTR.ENC_ZERO·PTR.FB_GAIN null: 포인터를 구동하지 않는다(ptr_drv NO_ZERO, 규칙 3) */
 #endif
 }
 

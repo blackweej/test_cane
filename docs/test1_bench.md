@@ -48,7 +48,8 @@ cmake --build build/fw          # 링크 뒤 check_ram이 자동으로 돈다
 | GP20 | IMU INT1 | 높음 활성, 푸시풀 |
 | GP11 | IMU INT2(DEN) | us_seq PIO 소유 |
 | GP10 | 아래 초음파 SEN0388 신호선 | 트리거·에코 공용, us_seq PIO 소유 |
-| GP28 | 위 초음파 HC-SR04P Trig | us_seq PIO 소유 |
+| GP4 | 위 초음파 HC-SR04P Trig | us_seq PIO 소유 (registry v23, 2026-12-02. 전에는 GP28) |
+| GP28 | 서보 퍼텐쇼미터 와이퍼(ADC2) | 포인터 피드백(registry v23). 3.3 V를 넘으면 분압 |
 | GP9 | 위 초음파 HC-SR04P Echo | |
 | GP22 | AP2112K EN | 두 초음파 전원 |
 | GP2 | ToF SDA | I²C1, 1 MHz |

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""I13 검사: 두 초음파 트리거 핀(GP10, GP28)과 DEN(GP11)은 us_seq PIO만 쓴다 (명세 §3.5, CLAUDE.md 규칙 17).
+"""I13 검사: 두 초음파 트리거 핀(GP10, GP4 — registry v22까지는 GP28)과 DEN(GP11)은 us_seq PIO만 쓴다 (명세 §3.5, CLAUDE.md 규칙 17).
 
   python tools/check_pins.py [--root firmware]
 

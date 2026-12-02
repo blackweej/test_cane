@@ -46,6 +46,9 @@
 #           21 = TOF.INT_T prov 20 → 14 ms(2026-11-25, 사용자 지시, 시험값): 8×8 ToF가 15 Hz로 돌게(UM3109 §4.6 적분 네 번). 값이 바뀐 다른 키 없음.
 #           22 = 세션 3 Reference 서비스(2026-11-26). 새 키 F2.REF_DOC_MAX 4064 B(명세 §9.3 sync_ack 4 "> 4 KB − 헤더"의 4 KB에서
 #              세션 4 저장 레코드 머리 자리 32 B를 뺀 값, 머리가 정해지면 고친다). 값이 바뀐 다른 키 없음.
+#           23 = 포인터 피드백을 AS5600에서 서보 퍼텐쇼미터(GP28 ADC)로(2026-12-02 사용자 결정, 쉬는 동안 서보 전원 유지 = 안 (나)).
+#              USU.PINS.trig GP28 → GP4. PTR.PINS {pwm GP12, fb_adc GP28}(enc_bus·enc_sda·enc_scl 지움). 지운 키: PTR.ENC_I2C_HZ, PTR.ENC_I2C_ADDR.
+#              단위를 바꾼 키: PTR.ENC_ZERO ° → ADC 계수. 새 키: PTR.FB_GAIN(null), PTR.FB_AVG_N(prov 8), PTR.FB_SETTLE(prov 50 ms), PTR.FB_VALID(prov 64–4031).
 # 코드는 이 파일에서 생성한 상수만 쓴다(직접 숫자 금지). 생성 규칙은 아래 meta.codegen.
 #
 # 갱신 절차 (설계 문서 §11.1):
@@ -55,7 +58,7 @@
 #   4. tools/gen_params.py를 돌려 생성 파일을 갱신하고 함께 커밋한다(생성 파일 손편집 금지).
 
 meta:
-  registry_version: 22
+  registry_version: 23
   source_doc: "스마트 지팡이 — 최종 설계 문서 v3 §11 (10-31), 나머지는 v2 §11, rev 24 §11"
   companion_file: "params/f2_nosing_params.yaml (Pi 측정 전용, 별도 버전. RESULT v3에 그 버전이 실린다)"
   status_codes:
@@ -494,12 +497,12 @@ keys:
     origin: "v2 §3.3 '수 cm여도 됨'. 위 채널은 지면 추정에 들어가지 않아 F1 높이 폭에만 쓰인다(원뿔 폭이 지배)"
     how: M11
   USU.PINS:
-    v: {trig: GP28, echo: GP9}
+    v: {trig: GP4, echo: GP9}
     unit: none
     status: assumed
     new: true
-    origin: "명세 §5.6 'HC-SR04P, Trig GP28 / Echo GP9'"
-    note: "트리거 GP28은 us_seq PIO만 쓴다(I13, 규칙 17)"
+    origin: "명세 §5.6 'HC-SR04P, Trig GP28 / Echo GP9'. 트리거를 GP4로 옮김(2026-12-02 사용자 결정: AS5600을 빼고 GP28을 서보 피드백 ADC로, registry v23)"
+    note: "트리거는 us_seq PIO만 쓴다(I13, 규칙 17). PIO는 out 핀 하나로 쓰므로(us_seq.c sm_config_set_out_pins) 핀 번호만 바뀐다"
 
   # ─────────────────────────── 11.4 ToF (VL53L8CX) ───────────────────────────
   TOF.RATE:
@@ -1677,7 +1680,7 @@ keys:
     new: true
     origin: "MG996R 서보(2026-10-30 최종 결정). 설계 문서 §10.3·§11.8의 PWR.SERVO_ACTIVE와 같은 값"
     how: M14
-    note: "구동 사이에는 펄스를 끊어 전력 0. 이동 중 0.5–1.2 A, 걸림 2.5–3 A(기억값). 걸림은 혼자서도 PWR.BUS_I_MAX를 넘는다(v3 §14.5)"
+    note: "구동 사이에는 펄스를 끊는다. 서보 전원은 피드백 판독을 위해 켜 둔다(2026-12-02 사용자 결정 (나), registry v23): 펄스 없는 MG996R의 대기 전류는 미측정(M14, VERIFY). 이동 중 0.5–1.2 A, 걸림 2.5–3 A(기억값). 걸림은 혼자서도 PWR.BUS_I_MAX를 넘는다(v3 §14.5)"
   # PWR.RAIL_5VA_MIN은 지웠다. 5 V-A·5 V-B 부스트 레일이 없어지고 셀 USB-C 출력 5 V 버스 하나가 되었다(v3 §2.3).
   PWR.BUS_I_MAX:
     v: 2.0
@@ -1721,7 +1724,7 @@ keys:
     status: assumed
     new: true
     origin: "v3 §2.2 [제안] (10-31). 남는 GPIO 0개. ToF LPn은 풀업 고정, 대기는 I²C 슬립"
-    note: "GP8 서보 전원(AO3401 + AO3400, 게이트 풀다운으로 부팅 중 꺼짐, 진동 아님). GP13 Pi 전원(같은 구성). GP22 AP2112K EN(두 초음파 공통, ToF LPn은 풀업 고정). GP7 킵얼라이브 AO3400(버튼은 GP6 하나). GP27 진동 AO3400 게이트(초음파 전원 아님). 10-31 배치를 사용자가 현재 기준으로 확인(2026-11-03, [제안] 상태 유지). GP23–25·GP29는 무선 칩용이라 쓰지 않는다(tools/check_pins.py가 막음)"
+    note: "GP8 서보 전원(AO3401 + AO3400, 게이트 풀다운으로 부팅 중 꺼짐, 진동 아님). v23부터 쉬는 동안에도 켜 둔다(서보 퍼텐쇼미터 피드백이 서보 전원으로 돈다). 끄는 때는 걸림·피드백 고장·I17 보류. GP13 Pi 전원(같은 구성). GP22 AP2112K EN(두 초음파 공통, ToF LPn은 풀업 고정). GP7 킵얼라이브 AO3400(버튼은 GP6 하나). GP27 진동 AO3400 게이트(초음파 전원 아님). 10-31 배치를 사용자가 현재 기준으로 확인(2026-11-03, [제안] 상태 유지). GP23–25·GP29는 무선 칩용이라 쓰지 않는다(tools/check_pins.py가 막음)"
   CHG.IN:
     v: {v: 5.0, i: 2.5}
     unit: "V, A"
@@ -1768,37 +1771,20 @@ keys:
     how: "M18 (두드림 1000회 중 리셋 0회)"
     affects: [홀더·접점 설계, 재부팅 음성 빈도]
   PTR.MECH:
-    v: "MG996R 서보 + 출력축 절대 자기 엔코더, 동작 범위 180°(±90°)"
+    v: "MG996R 서보 + 서보 내부 퍼텐쇼미터 피드백(출력축, GP28 ADC), 동작 범위 180°(±90°)"
     unit: none
     status: confirmed
     new: true
-    origin: "사용자 결정(2026-10-30). 360° 포인터 기구는 쓰지 않는다"
-    note: "서보는 자기 내부 위치 제어로 움직이고, 엔코더는 실제 출력각을 따로 재서 도착 확인·보정·걸림·밀림 감지에 쓴다. 엔코더 후보 AS5600급(기억값, VERIFY)"
+    origin: "사용자 결정(2026-10-30). 360° 포인터 기구는 쓰지 않는다. 피드백을 AS5600급 자기 엔코더에서 서보 퍼텐쇼미터 와이퍼 선으로 바꿈(2026-12-02 사용자 결정, registry v23: AS5600이 부팅 6번 중 1번만 읽혔다, results/s1_1201/notes.md)"
+    note: "서보는 자기 내부 위치 제어로 움직이고, 피드백(코드와 키 이름은 '엔코더'를 유지)은 실제 출력각을 따로 재서 도착 확인·보정·걸림·밀림 감지에 쓴다. 퍼텐쇼미터는 서보 전원으로 돌므로 서보 전원(GP8)이 꺼지면 읽지 않는다. 와이퍼 전압은 서보 5 V 버스에 비례한다(버스가 처지면 각도가 비례해 틀어진다)"
     affects: [PTR.*, PWR.PTR_ACTIVE, 무게 예산, F3 표시 범위]
   PTR.PINS:
-    v: {pwm: GP12, enc_bus: I2C0, enc_sda: GP4, enc_scl: GP5}
+    v: {pwm: GP12, fb_adc: GP28}
     unit: none
     status: assumed
     new: true
-    origin: "설계 §2.2 서보 GP12 그대로. 엔코더는 I²C0(GP4/5) 단독"
-    note: "옛 DC 모터 안에서 쓰던 GP28은 v2부터 위 초음파 트리거(USU.PINS.trig)다. enc_sda·enc_scl은 registry v15에서 옛 메모 'I²C0(GP4/5)'를 값으로 옮겼다(남는 GPIO가 GP4·5뿐, pico-sdk 2.3.1 io_bank0.h 698·834행: GPIO4 I2C0_SDA, GPIO5 I2C0_SCL). 최종 v3 §2.2 표 대조 VERIFY"
-  PTR.ENC_I2C_HZ:
-    v: null
-    prov: 400000
-    prov_why: "AS5600은 Fast-mode Plus(SCL 최대 1 MHz, ams 데이터시트 v1-06 10쪽)까지 되지만 엔코더 배선 길이·풀업이 정해지지 않아 Fast-mode 400 kHz로 둔다[제안]. 2바이트 판독 약 0.1 ms"
-    unit: Hz
-    status: open
-    new: true
-    origin: "세션 2 ptr_drv(엔코더 I²C0 단독)"
-  PTR.ENC_I2C_ADDR:
-    v: null
-    prov: 0x36
-    prov_why: "AS5600(무변형) 7비트 주소 0x36(2차 자료: 오픈 드라이버·모듈 설명서. ams AS5600 데이터시트 DS000365 대조 VERIFY). AS5600L이면 0x40(ams AS5600L 데이터시트 rev 1-12 'slave address of the AS5600L is 0x40', 프로그램으로 바꿀 수 있음). 'AS5600급'이라 실제 부품이 정해지면 값으로 바꾼다"
-    unit: none
-    status: open
-    new: true
-    origin: "세션 2 ptr_drv. 부품(AS5600 / AS5600L)에 따라 다르다"
-    how: "T1-1.22 (엔코더 읽힘: 이 주소에서 ACK와 STATUS MD = 1)"
+    origin: "설계 §2.2 서보 GP12 그대로. 피드백은 GP28(ADC2)에 서보 퍼텐쇼미터 와이퍼(2026-12-02 사용자 결정, registry v23)"
+    note: "옛 엔코더 I²C0(GP4/5)는 v23에서 지웠고 GP4는 위 초음파 트리거(USU.PINS.trig)다. ADC 채널 = GPIO − ADC_BASE_PIN(pico-sdk 2.3.1 rp2350 platform_defs.h 38–40행: RP2350A는 ADC_BASE_PIN 26, 채널 5개 중 마지막이 온도). VERIFY: 와이퍼 전압이 ADC 입력 범위(3.3 V) 안인지 — 넘으면 분압. RP2350 ADC 핀의 5 V 내성 없음은 데이터시트 대조"
   PTR.ENC_POLL:
     v: null
     prov: 2
@@ -1808,6 +1794,34 @@ keys:
     new: true
     origin: "명세 §6.4 엔코더 판독"
     affects: [도착·걸림 판정 지연]
+  PTR.FB_AVG_N:
+    v: null
+    prov: 8
+    prov_why: "판독 한 번에 ADC 변환을 이만큼 평균한다(서보 모터 노이즈). 변환 하나는 clk_adc 48 MHz(pico-sdk 2.3.1 runtime_init_clocks.c 106행)에서 96 클록 = 2 µs(RP2350 데이터시트 기억값, VERIFY)라 8번이면 16 µs"
+    unit: samples
+    status: open
+    new: true
+    origin: "서보 퍼텐쇼미터 피드백(2026-12-02, registry v23)"
+    how: "T1-1.22 (멈춘 서보에서 판독 표준편차)"
+  PTR.FB_SETTLE:
+    v: null
+    prov: 50
+    prov_why: "서보 전원(GP8)을 켠 뒤 서보 안 제어 회로와 퍼텐쇼미터 기준이 서고 1000 µF가 찰 때까지 판독을 버리는 시간(추정)"
+    unit: ms
+    status: open
+    new: true
+    origin: "서보 퍼텐쇼미터 피드백(2026-12-02, registry v23). 서보 전원이 꺼진 동안(걸림·고장·I17 보류)은 읽지 않는다"
+    how: "T1-1.22 (GP8을 켠 뒤 판독이 서는 시간)"
+    affects: [I17 보류가 풀린 뒤 첫 구동 지연]
+  PTR.FB_VALID:
+    v: null
+    prov: {raw_min: 64, raw_max: 4031}
+    prov_why: "12비트 ADC의 양 끝 64계수(약 50 mV)를 뺀 범위. 밖이면 판독 실패(선 끊김·단락·포화)로 본다. 와이퍼 선이 끊기면 입력이 떠서 아무 값이나 읽히므로, 끊김을 잡으려면 외부 풀다운(와이퍼보다 충분히 큰 저항)이 필요하다(VERIFY: 회로)"
+    unit: counts
+    status: open
+    new: true
+    origin: "서보 퍼텐쇼미터 피드백(2026-12-02, registry v23). §13 #53 ⑦의 '판독 실패'를 ADC에서는 이 범위 밖으로 바꿨다"
+    how: "T1-1.22 (−90·0·+90°에서 원값을 재고, 그 바깥에 여유를 두어 정한다)"
   PTR.RANGE:
     v: {min: -90, max: 90}
     unit: deg
@@ -1832,27 +1846,35 @@ keys:
     how: "S4 벤치(엔코더로 세 점)"
   PTR.ENC_ZERO:
     v: null
-    unit: deg
+    unit: counts
     status: pending
     new: true
-    origin: "포인터가 손잡이 정면을 가리킬 때의 엔코더 읽음. 자석 장착 각이 임의라 기구 조립 뒤 한 번 잰다"
-    how: "조립 뒤 정면 지그"
+    origin: "포인터가 손잡이 정면을 가리킬 때의 피드백 ADC 원값. 서보 혼에 포인터를 끼우는 각(스플라인 한 칸)이 임의라 기구 조립 뒤 한 번 잰다. v23에서 단위를 원값각(°)에서 ADC 원값(계수)으로 바꿨다"
+    how: "조립 뒤 정면 지그(PTR 상태 6의 PTR 레코드 enc 칸이 ADC 원값이다)"
+  PTR.FB_GAIN:
+    v: null
+    unit: deg/count
+    status: pending
+    new: true
+    origin: "피드백 ADC 원값 하나가 출력축 몇 °인가(서보 퍼텐쇼미터, 2026-12-02 사용자 결정, registry v23). 퍼텐쇼미터 기계 범위와 분압이 개체마다 달라 잰다"
+    how: "T1-1.22 / 정면 지그: −90°·+90°에서 원값 r₋·r₊를 재서 180 / |r₊ − r₋|. 방향(부호)은 PTR.ENC_DIR"
+    note: "null이면 PTR.ENC_ZERO가 null인 것과 같다: 구동하지 않고(PTR 상태 6) FAULT(PARAM_MISSING), 원값만 남긴다(규칙 3)"
   PTR.ENC_DIR:
     v: null
     prov: 1
-    prov_why: "엔코더 원값이 늘 때 포인터가 도는 방향. +1 = 위에서 볼 때 시계방향(오른쪽, θ_cmd 양수 쪽). AS5600은 DIR 핀이 GND면 위에서 볼 때 시계방향 회전에 각이 는다(ams 데이터시트 v1-06 30쪽). 자석·칩을 어느 쪽에 다느냐로 뒤집히므로 벤치 세 점 보정(PTR.MAP)과 함께 확인한다"
+    prov_why: "피드백 원값이 늘 때 포인터가 도는 방향. +1 = 위에서 볼 때 시계방향(오른쪽, θ_cmd 양수 쪽). 퍼텐쇼미터 배선 방향으로 정해지므로 −90·+90° 판독(PTR.FB_GAIN)과 함께 확인한다"
     unit: none
     status: open
     new: true
     origin: "세션 2 ptr_drv (식 6-11 θ_enc의 부호)"
-    how: "S4 벤치(T1-4.3 앞, 엔코더로 −90·0·+90°)"
+    how: "S4 벤치(T1-4.3 앞, 피드백으로 −90·0·+90°)"
   PTR.ENC_BITS:
     v: 12
     unit: bits
     status: datasheet
     new: true
-    origin: "AS5600급 (VERIFY)"
-    note: "0.088°/단계. 촉각 분해능 15°, 구동 문턱 5°보다 충분히 작다"
+    origin: "RP2350 ADC 결과 12비트(pico-sdk 2.3.1 rp2350 hardware/regs/adc.h 115행 ADC_RESULT_BITS 0xfff). v22까지는 AS5600 RAW ANGLE 12비트"
+    note: "각 분해능 = PTR.FB_GAIN(서보 퍼텐쇼미터가 ADC 범위의 일부만 쓰면 0.088°보다 거칠다). ADC 유효 비트는 12보다 작다(VERIFY: RP2350 데이터시트 ENOB)"
   PTR.BACKLASH:
     v: null
     unit: deg
